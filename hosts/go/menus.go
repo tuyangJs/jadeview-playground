@@ -31,6 +31,21 @@ func (h *host) menuInstall(id uint32, w *window, enabled bool) (any, error) {
 	return true, nil
 }
 
+func (h *host) customMenu(id uint32) (any, error) {
+	if !jade.PopupMenu(id, []jade.MenuItem{
+		{ID: "popup.new", Label: "新建文件", Icon: jade.MenuIcon{Path: h.asset()}},
+		{ID: "popup.open", Label: "打开…"},
+		{ID: "popup.recent", Label: "最近打开", Kind: jade.MenuSubmenu},
+		{ID: "popup.recent.design", ParentID: "popup.recent", Label: "设计稿.japk"},
+		{ID: "popup.sep", Kind: jade.MenuSeparator},
+		{ID: "popup.wrap", Label: "自动换行", Kind: jade.MenuCheckbox, Checked: true},
+		{ID: "popup.danger", Label: "删除全部文件"},
+	}, nil) {
+		return accepted(false, "menu.popup")
+	}
+	return true, nil
+}
+
 func (h *host) contextMenu(parent, source uint32, mode string) (any, error) {
 	w := h.windows[parent]
 	if w.data["kind"] != "contextmenu" {

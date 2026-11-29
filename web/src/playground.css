@@ -843,3 +843,40 @@
 }
 .pg-api-tooltip strong { display: block; margin-top: 8px; font-weight: 600; }
 .pg-api-tooltip p { margin: 5px 0 0; color: var(--text-2); }
+
+/* 自定义菜单示例：下拉按钮锚点，菜单按它的位置定位 */
+.pg-menu-anchor { display: inline-flex; }
+
+/* 自定义菜单示例：行内代码块，沿用「参考代码」的工具栏与高亮配色 */
+.pg-snippet {
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--separator);
+  border-radius: var(--radius-control);
+}
+.pg-snippet.pg-source pre { border: 0; border-radius: 0; }
+
+/* 自定义菜单示例：右键触发区域 */
+.pg-menu-dropzone {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 6px;
+  min-height: 132px;
+  padding: 18px;
+  border: 1.5px dashed color-mix(in srgb, var(--accent) 55%, transparent);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
+  color: var(--text-2);
+  font-size: 12px;
+  text-align: center;
+  user-select: none;
+  cursor: context-menu;
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+.pg-menu-dropzone:hover {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.pg-menu-dropzone svg { color: var(--accent); }
+.pg-menu-dropzone strong { color: var(--text-1); font-size: 13px; font-weight: 600; }

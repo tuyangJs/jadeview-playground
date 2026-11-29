@@ -26,6 +26,8 @@ export interface ExampleMeta {
   language: CodeLanguage;
   /** 可选的多语言参考代码映射，供自定义扩展示例使用。 */
   snippets?: Partial<Record<CodeLanguage, string>>;
+  /** 在主窗口页面内直接演示，不创建独立示例窗口。 */
+  inline?: boolean;
 }
 
 export interface NavGroup {
@@ -35,13 +37,13 @@ export interface NavGroup {
 }
 
 export const NAV_GROUPS: NavGroup[] = [
-  { id: "windowing", label: "窗口与标题栏", items: ["dwm", "overlay", "hidden", "frameless", "theme", "flags", "splash", "webpopup"] },
+  { id: "windowing", label: "窗口与标题栏", items: ["dwm", "overlay", "hidden", "frameless", "corners", "theme", "flags", "splash", "webpopup"] },
   { id: "layout", label: "布局与视图", items: ["layout", "empty"] },
   { id: "data", label: "资源与数据", items: ["resources"] },
   { id: "communication", label: "通讯与事件", items: ["ipc", "events"] },
   { id: "system", label: "系统集成", items: ["dialogs", "tray", "clipboard", "storage", "runtime"] },
   { id: "permissions", label: "权限与会话", items: ["permissions"] },
-  { id: "menus", label: "菜单", items: ["menubar", "contextmenu"] },
+  { id: "menus", label: "菜单", items: ["menubar", "contextmenu", "custommenu"] },
 ];
 
 export const EXAMPLES: Record<string, ExampleMeta> = {
@@ -88,6 +90,13 @@ export const EXAMPLES: Record<string, ExampleMeta> = {
     ],
     language: "C",
     api: "// 创建无边框窗口时初始化窗口选项，并设置 noframe。\nstruct WebViewWindowOptions options;\nwindow_options_default(&options, sizeof(options));\noptions.noframe = 1;\n// 第二个参数 0 表示无父窗口。两个 NULL 分别使用默认视图设置和窗口功能。\ncreate_webview_window(url, 0, &options, NULL, NULL);",
+  },
+  corners: {
+    kind: "corners", title: "窗口圆角", group: "窗口与标题栏", icon: "flags",
+    summary: "选择建窗时的圆角挡位，查看不同标题栏、主题与背景材料下的外观。",
+    points: ["小、中号按逻辑像素，大、加大号按 pt", "开启无边框时沿用无边框窗口外观"],
+    language: "C",
+    api: "// 先初始化窗口选项，再填写窗口扩展功能。\nWebViewWindowOptions options;\nif (window_options_default(&options, sizeof options) != JADE_OK) return;\n\nJadeWindowFeatures features = {0};\nfeatures.struct_size = sizeof features;\nfeatures.abi_version = JADE_ABI_VERSION;\n// 3 对应大圆角：12 pt，在 96 DPI 下约 16 个逻辑像素。\nfeatures.corner_radius = 3;\nuint32_t window_id = create_webview_window(url, 0, &options, NULL, &features);",
   },
   theme: {
     kind: "theme", title: "主题与背景材料", group: "窗口与标题栏", icon: "theme",
@@ -285,6 +294,34 @@ webview.set_context_menu([
 
 # 需要恢复系统生成的菜单时调用 webview.clear_context_menu()。`,
   },
+  custommenu: {
+    kind: "custommenu", title: "自定义菜单", group: "菜单", icon: "menubar",
+    summary: "在主窗口直接演示完全自定义的下拉菜单：基本、多级菜单、单选与多选、右键菜单。",
+    points: [
+      "基本、多级菜单、单选与多选、右键菜单四个入口",
+      "单选与多选状态由宿主保存，再次打开会回显",
+      "危险项通过 danger 标记，文字与图标使用危险色",
+    ],
+    language: "Python",
+    inline: true,
+    api: `from jadeview_next import Menu
+
+# 直接弹在调用窗口上，position 传 None 使用鼠标位置。
+menu = Menu.build_from_template(runtime, [
+    {"id": "popup.new", "label": "新建文件", "accelerator": "Ctrl+N"},
+    {"id": "popup.open", "label": "打开…", "accelerator": "Ctrl+O"},
+    {"label": "最近打开", "submenu": [
+        {"id": "popup.recent.design", "label": "设计稿.japk"},
+        {"id": "popup.recent.notes", "label": "说明文档.md"},
+    ]},
+    {"type": "separator"},
+    {"id": "popup.wrap", "label": "自动换行", "type": "checkbox", "checked": True},
+    {"id": "popup.disabled", "label": "不可用示例", "enabled": False},
+    # danger 让菜单项以危险色显示，适合删除、断开一类不可逆操作。
+    {"id": "popup.danger", "label": "删除全部文件", "danger": True},
+])
+menu.popup(Window(runtime, window_id))`,
+  },
   splash: {
     kind: "splash", title: "窗口启动画面", group: "窗口与标题栏", icon: "flags",
     summary: "在 Windows 上新建一个带启动画面的窗口，可调整最短显示时间、主题，并选择本地正方形图片作为 LOGO。",
@@ -306,6 +343,7 @@ export const SAMPLE_FIELDS: Record<string, ReadonlyArray<SampleField>> = {
   overlay: ["size", "material", "theme"],
   hidden: ["size"],
   frameless: ["size", "frameless"],
+  corners: ["cornerRadius", "frameless", "resizable", "style", "theme", "material", "size"],
   theme: ["material", "theme"],
   flags: ["size", "position", "flags"],
   empty: ["title", "size"],

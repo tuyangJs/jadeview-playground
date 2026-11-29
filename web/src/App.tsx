@@ -233,7 +233,15 @@ function MainWindow({ material }: { material: boolean }) {
           <Route path="/groups/:groupId" element={<GroupRoute openKinds={openKinds} />} />
           <Route
             path="/examples/:kind"
-            element={<ExampleRoute runtime={runtime} snapshot={snapshot} launcher={launcher} />}
+            element={
+              <ExampleRoute
+                runtime={runtime}
+                snapshot={snapshot}
+                launcher={launcher}
+                refresh={refresh}
+                toast={toast}
+              />
+            }
           />
           <Route path="/about" element={<AboutPage runtime={runtime} />} />
           <Route path="*" element={<Navigate replace to={DEFAULT_PATH} />} />
@@ -398,10 +406,25 @@ function GroupRoute({ openKinds }: { openKinds: ReadonlySet<string> }) {
 }
 
 function ExampleRoute({
-  runtime, snapshot, launcher,
-}: { runtime: RuntimeInfo; snapshot: Snapshot; launcher: Launcher }) {
+  runtime, snapshot, launcher, refresh, toast,
+}: {
+  runtime: RuntimeInfo;
+  snapshot: Snapshot;
+  launcher: Launcher;
+  refresh: () => Promise<void>;
+  toast: (message: string, kind?: "ok" | "error") => void;
+}) {
   const { kind = "" } = useParams();
-  return <ExamplePage kind={kind} runtime={runtime} snapshot={snapshot} launcher={launcher} />;
+  return (
+    <ExamplePage
+      kind={kind}
+      runtime={runtime}
+      snapshot={snapshot}
+      launcher={launcher}
+      refresh={refresh}
+      toast={(message, tone) => toast(message, tone === "error" ? "error" : "ok")}
+    />
+  );
 }
 
 function ExampleWindow({ kind }: { kind: string }) {

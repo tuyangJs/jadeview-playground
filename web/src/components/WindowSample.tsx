@@ -11,7 +11,7 @@ import { TitlebarStyleFields } from "./TitlebarStyleFields";
 import { TextField } from "./ui";
 import { Card, Foot, Group } from "./primitives";
 import { ExamplePoints } from "../pages/GroupPage";
-import { materialOptions, THEME_OPTIONS, type LaunchTheme, type SampleField } from "../launch";
+import { CORNER_OPTIONS, materialOptions, STYLE_OPTIONS, THEME_OPTIONS, type LaunchTheme, type SampleField } from "../launch";
 import type { Launcher } from "../useExamples";
 
 type SplashLogoMode = "default" | "custom" | "hidden";
@@ -195,6 +195,21 @@ export function WindowSample({
           <Switch checked={draft.frameless} onChange={(value) => update({ frameless: value })} label="无边框" />
           <span className="pg-param__state">{draft.frameless ? "已开启" : "已关闭"}</span>
         </div>
+      </div>
+    ),
+    cornerRadius: (
+      <div className="pg-param" key="cornerRadius">
+        <span className="pg-param__label">圆角挡位</span>
+        <Select label="圆角挡位" value={draft.cornerRadius} options={CORNER_OPTIONS}
+          disabled={draft.frameless || !supported} onChange={(cornerRadius) => update({ cornerRadius })} />
+        {draft.frameless && <p className="pg-param__note">无边框窗口沿用原有外观</p>}
+      </div>
+    ),
+    style: (
+      <div className="pg-param" key="style">
+        <span className="pg-param__label">标题栏样式</span>
+        <Select label="标题栏样式" value={draft.frameless ? "hidden" : draft.style}
+          options={STYLE_OPTIONS} disabled={draft.frameless} onChange={(style) => update({ style })} />
       </div>
     ),
     material: (

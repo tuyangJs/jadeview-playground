@@ -147,6 +147,8 @@ button:disabled, input:disabled, textarea:disabled { opacity: .52; cursor: defau
   border-top: 1px solid var(--separator);
 }
 .card__row--stack { align-items: stretch; flex-direction: column; gap: 8px; }
+/* 纵向行是 column flex：标签不能再沿用横向的 200px flex-basis，否则会撑出大段空白 */
+.card__row--stack > .row__label { flex: 0 0 auto; }
 .row__label { flex: 1 1 200px; min-width: 0; font-weight: 400; font-size: 14px; line-height: 1.4; }
 .row__hint { display: block; margin-top: 2px; color: var(--text-2); font-size: 12px; font-weight: 400; line-height: 1.45; }
 .row__value { color: var(--text-2); min-width: 0; overflow-wrap: anywhere; }

@@ -109,13 +109,15 @@ class WindowFeatures(C.Structure):
         ("struct_size", C.c_uint32), ("abi_version", C.c_uint32),
         ("content_protection", C.c_int32), ("auto_save_state", C.c_int32),
         ("splash", C.POINTER(SplashOptions)),
+        ("corner_radius", C.c_uint32),
     ]
 
-    def __init__(self, *, content_protection=False, auto_save_state=False, splash=None):
+    def __init__(self, *, content_protection=False, auto_save_state=False, splash=None, corner_radius=0):
         super().__init__()
         self.struct_size, self.abi_version = C.sizeof(type(self)), ABI_VERSION
         self.content_protection = content_protection
         self.auto_save_state = auto_save_state
+        self.corner_radius = corner_radius
         if splash is not None:
             self.splash = C.pointer(splash)
 
@@ -181,7 +183,9 @@ class Menu:
                     raise ValueError("Menus support at most 512 items")
                 kind = kinds[item.get("type", "submenu" if "submenu" in item else "normal")]
                 key = item.get("id", f"menu-item-{len(rows)}").encode("utf-8")
-                flags = int(not item.get("enabled", True)) | (int(item.get("checked", False)) << 1)
+                flags = (int(not item.get("enabled", True))
+                         | (int(item.get("checked", False)) << 1)
+                         | (int(item.get("danger", False)) << 2))
                 label = item.get("label", "").encode("utf-8")
                 accelerator = item.get("accelerator", "").encode("utf-8")
                 icon = _menu_icon(item, icon_buffers)
@@ -410,6 +414,7 @@ class WebView:
             flags=int(item.get("flags",0))
             if item.get("disabled"): flags|=1
             if item.get("checked"): flags|=2
+            if item.get("danger"): flags|=4
             row=_ContextMenuItem()
             row.struct_size=C.sizeof(_ContextMenuItem)
             for field in ("id","parent_id","label","accelerator","role"):

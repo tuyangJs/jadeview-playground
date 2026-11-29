@@ -312,6 +312,8 @@ func (h *host) dispatch(source, parent uint32, c command) (any, error) {
 			return nil, errors.New("请在菜单栏示例中调用")
 		}
 		return h.menuInstall(parent, h.windows[parent], true)
+	case "menu.popup":
+		return h.customMenu(parent)
 	case "menu.selection":
 		return h.selections[parent], nil
 	case "context.configure":

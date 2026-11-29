@@ -178,6 +178,7 @@ jadeview-next-playground/
 | `media.report` | `{ value: unknown }` | `boolean` |
 | `permission` | `{ value: number }` | `boolean` |
 | `menu.install` | — | `boolean` |
+| `menu.popup` | — | `boolean`（弹出完全自定义的菜单：子菜单、图标、复选、单选、禁用与危险项） |
 | `menu.selection` | — | `MenuSelection \| null` |
 | `context.configure` | `{ mode: "default" \| "sample" }` | `boolean` |
 | `clipboard.read` | — | `string` |

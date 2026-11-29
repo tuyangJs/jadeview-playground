@@ -5,19 +5,20 @@ import type { ComponentType } from "react";
 import { EventsDemo, IpcDemo } from "./comm";
 import { ResourcesDemo } from "./data";
 import { LayoutDemo } from "./layout";
-import { ContextMenuDemo, MenubarDemo } from "./menus";
+import { ContextMenuDemo, CustomMenuDemo, MenubarDemo } from "./menus";
 import { PermissionsDemo } from "./session";
 import { ClipboardDemo, DialogsDemo, RuntimeDemo, StorageDemo, TrayDemo } from "./system";
 import { SplashDemo } from "./splash";
 import type { DemoProps } from "./types";
 import { WebPopupDemo } from "./webPopup";
-import { DwmDemo, FlagsDemo, FramelessDemo, HiddenDemo, OverlayDemo, ThemeDemo } from "./window";
+import { CornersDemo, DwmDemo, FlagsDemo, FramelessDemo, HiddenDemo, OverlayDemo, ThemeDemo } from "./window";
 
 export const DEMOS: Record<string, ComponentType<DemoProps>> = {
   dwm: DwmDemo,
   overlay: OverlayDemo,
   hidden: HiddenDemo,
   frameless: FramelessDemo,
+  corners: CornersDemo,
   theme: ThemeDemo,
   flags: FlagsDemo,
   layout: LayoutDemo,
@@ -32,6 +33,7 @@ export const DEMOS: Record<string, ComponentType<DemoProps>> = {
   permissions: PermissionsDemo,
   menubar: MenubarDemo,
   contextmenu: ContextMenuDemo,
+  custommenu: CustomMenuDemo,
   splash: SplashDemo,
   webpopup: WebPopupDemo,
 };

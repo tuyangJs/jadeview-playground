@@ -6,7 +6,7 @@
  * 回包统一为 `{ ok, result, error }`；也可通过 `registerHostTransport()` 注入自定义传输层。
  */
 
-import type { LaunchOptions } from "./launch";
+import type { LaunchCorner, LaunchOptions } from "./launch";
 import type { TitlebarColors } from "./lib/titlebarStyle";
 
 export interface Pane {
@@ -27,6 +27,7 @@ export interface NativeWindow {
   theme: string;
   material: string;
   frameless: boolean;
+  cornerRadius?: LaunchCorner;
   style: string;
   topmost: boolean;
   resizable: boolean;
@@ -246,6 +247,10 @@ export const api = {
   mediaReport: (value: unknown) => rpc<boolean>("media.report", { value }),
   permission: (value: number) => rpc<boolean>("permission", { value }),
   menuInstall: () => rpc<boolean>("menu.install"),
+  menuPopup: (
+    variant: "basic" | "cascade" | "selection" | "context",
+    position?: { x: number; y: number },
+  ) => rpc<boolean>("menu.popup", { variant, x: position?.x, y: position?.y }),
   menuSelection: () => rpc<MenuSelection | null>("menu.selection"),
   contextMenu: (values: { mode: "default" | "sample" }) =>
     rpc<boolean>("context.configure", values),

@@ -133,9 +133,9 @@ export const API_REFERENCE: Readonly<Record<string, ApiReference>> = {
     details: "窗口扩展功能通过单独的 WindowFeatures 传入。尺寸和位置以逻辑像素表示。",
   },
   WindowFeatures: {
-    signature: "WindowFeatures(content_protection=False, auto_save_state=False, splash=None)",
-    summary: "创建窗口时传入可选功能，包括内容保护、位置保存和启动画面。",
-    details: "同一运行时可以为不同窗口提供不同配置。启动画面通过 SplashOptions 设置。",
+    signature: "WindowFeatures(content_protection=False, auto_save_state=False, splash=None, corner_radius=0)",
+    summary: "创建窗口时传入可选功能，包括内容保护、位置保存、启动画面和圆角挡位。",
+    details: "同一运行时可以为不同窗口提供不同配置。启动画面通过 SplashOptions 设置。corner_radius 取 0–4，对应系统默认、小、中、大（12 pt）和加大（16 pt），仅 Windows 生效。",
   },
   SplashOptions: {
     signature: "SplashOptions(logo_path=None, logo_data=None, background_color=0, accent_color=0, minimum_ms=0)",

@@ -21,7 +21,17 @@ class FrontendStructureTests(unittest.TestCase):
         kinds = set(re.findall(r'"(\w+)": "', titles[:titles.index("}")]))
         examples = set(re.findall(r"^  (\w+): \{$", self.catalog(), re.M))
         self.assertTrue(examples)
-        self.assertFalse(examples - kinds, examples - kinds)
+        # inline 示例直接在主窗口演示，宿主不会为它创建示例窗口。
+        missing = examples - kinds - self.inline_examples()
+        self.assertFalse(missing, missing)
+
+    def inline_examples(self):
+        blocks = re.split(r"^  (?=\w+: \{)", self.catalog(), flags=re.M)
+        return {
+            found.group(1)
+            for block in blocks
+            if (found := re.match(r"(\w+): \{", block)) and "inline: true" in block
+        }
 
     def test_every_example_has_a_page(self):
         registry = (ROOT / "web" / "src" / "pages" / "demos" / "registry.tsx").read_text(encoding="utf-8")

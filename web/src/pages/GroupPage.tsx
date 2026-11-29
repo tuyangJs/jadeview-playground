@@ -3,12 +3,14 @@ import { Link, Navigate } from "react-router-dom";
 import { getExampleSupport, type RuntimeInfo, type Snapshot } from "../bridge";
 import { ExampleIcons, GroupIcons } from "../components/NavIcons";
 import { WindowSample } from "../components/WindowSample";
-import { Card, Group, Page, PageHead } from "../components/primitives";
+import { Card, Empty, Group, Page, PageHead } from "../components/primitives";
 import { EXAMPLES, NAV_GROUPS, sampleFields, type ExampleMeta } from "../data/catalog";
 import { asLaunchTheme } from "../launch";
 import { DEFAULT_PATH, examplePath } from "../routing/routes";
 import { usePlaygroundSlots } from "../slots";
 import type { Launcher } from "../useExamples";
+import { DEMOS } from "./demos/registry";
+import type { DemoProps } from "./demos/types";
 import { WebPopupDemo } from "./demos/webPopup";
 
 type Search = { terms: readonly string[]; pattern: RegExp };
@@ -99,12 +101,14 @@ export function GroupPage({ group, openKinds }: { group: string; openKinds?: Rea
 }
 
 export function ExamplePage({
-  kind, runtime, snapshot, launcher,
+  kind, runtime, snapshot, launcher, refresh, toast,
 }: {
   kind: string;
   runtime: RuntimeInfo;
   snapshot: Snapshot;
   launcher: Launcher;
+  refresh: () => Promise<void>;
+  toast: DemoProps["toast"];
 }) {
   const slots = usePlaygroundSlots();
   const allExamples = { ...EXAMPLES, ...slots.customExamples };
@@ -113,6 +117,8 @@ export function ExamplePage({
   const group = allGroups.find((item) => item.items.includes(kind));
   if (!meta || !group) return <Navigate replace to={DEFAULT_PATH} />;
   const window = snapshot.windows.find((item) => item.kind === kind) ?? null;
+  const currentWindow = snapshot.windows.find((item) => item.id === runtime.windowId) ?? null;
+  const Demo = DEMOS[kind];
   const CustomDemo = slots.customDemos?.[kind];
   const support = getExampleSupport(runtime, kind);
   const unsupportedReason = support.supported ? null : (support.reason ?? "当前宿主不支持此示例。");
@@ -120,7 +126,22 @@ export function ExamplePage({
   return (
     <Page wide>
       <PageHead kicker={group.label} title={meta.title} sub={meta.summary} />
-      {kind === "webpopup" ? (
+      {meta.inline ? (
+        Demo && currentWindow ? (
+          <>
+            <Demo
+              runtime={runtime}
+              window={currentWindow}
+              snapshot={snapshot}
+              refresh={refresh}
+              toast={toast}
+            />
+            {meta.points.length ? <ExamplePoints points={meta.points} /> : null}
+          </>
+        ) : (
+          <Empty title="正在连接当前窗口…" />
+        )
+      ) : kind === "webpopup" ? (
         <>
           <WebPopupDemo runtime={runtime} />
           {meta.points.length ? <ExamplePoints points={meta.points} /> : null}
@@ -146,7 +167,7 @@ export function ExamplePage({
           theme={asLaunchTheme(snapshot.theme)}
           window={window}
           launcher={launcher}
-          supported={kind !== "splash" || runtime.platform === "Windows"}
+          supported={(kind !== "splash" && kind !== "corners") || runtime.platform === "Windows"}
           host={runtime.host}
           unsupportedReason={unsupportedReason}
         />

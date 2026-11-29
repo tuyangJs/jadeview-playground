@@ -120,6 +120,7 @@ class Playground:
         self.windows, self.panes, self.trusted = {}, {}, set()
         self.controllers = {}
         self.menu_selections = {}
+        self.custom_popup_state = None
         self.context = threading.local()
         self.resources = {}
         self.main_window = self.controller = self.tray = 0
@@ -187,12 +188,15 @@ class Playground:
             if event["name"] == "menu-command" and item.startswith("tray."):
                 self.tray_command(item.removeprefix("tray."))
             identity = data.get("window_id") or event.get("windowId")
-            if identity and item.startswith(("sample.", "context.")):
+            if identity and item.startswith(("sample.", "context.", "popup.")):
                 with self.lock:
                     window = self.windows.get(identity)
                     if window is None:
                         return
                     selection = {"name": event["name"], **data}
+                    if item.startswith("popup."):
+                        self.apply_custom_menu_command(item)
+                        selection["state"] = dict(self.popup_menu_state())
                     if event["name"] == "menu-command" and item == "sample.checked" and window.get("customMenubar"):
                         checked = not window["menuChecked"]
                         try:
@@ -213,6 +217,131 @@ class Playground:
         ])
         Window(self.native, identity).set_menu(menu)
         self.windows[identity].update({"customMenubar": True, "menuChecked": checked})
+
+    def popup_menu_state(self):
+        """自定义菜单的单选/多选状态，仅在宿主内存中保存。"""
+        if self.custom_popup_state is None:
+            self.custom_popup_state = {
+                "theme": "system",
+                "icons": True,
+                "shortcuts": True,
+                "wrap": True,
+            }
+        return self.custom_popup_state
+
+    def custom_menu_items(self, variant):
+        """按示例页的四个入口生成菜单模板：基本、多级、单选与多选、右键。"""
+        state = self.popup_menu_state()
+        icon = {"icon_path": LOGO} if state["icons"] else {}
+
+        def command(item_id, label, accelerator=""):
+            row = {"id": item_id, "label": label}
+            if accelerator and state["shortcuts"]:
+                row["accelerator"] = accelerator
+            return row
+
+        if variant == "context":
+            return self.custom_context_items()
+
+        if variant == "selection":
+            items = [
+                {"id": f"popup.theme.{value}", "label": label, "type": "radio",
+                 "checked": state["theme"] == value}
+                for value, label in (("light", "浅色"), ("dark", "深色"), ("system", "跟随系统"))
+            ]
+            items.extend([
+                {"type": "separator"},
+                {"id": "popup.toggle.icons", "label": "显示图标", "type": "checkbox",
+                 "checked": state["icons"]},
+                {"id": "popup.toggle.shortcuts", "label": "显示快捷键", "type": "checkbox",
+                 "checked": state["shortcuts"]},
+                {"type": "separator"},
+                {"id": "popup.reset", "label": "恢复默认设置", "danger": True},
+            ])
+            return items
+
+        if variant == "cascade":
+            return [
+                {"label": "文件", "submenu": [
+                    {**command("popup.new", "新建文件", "Ctrl+N"), **icon},
+                    command("popup.open", "打开…", "Ctrl+O"),
+                    {"label": "最近打开", "submenu": [
+                        {"id": "popup.recent.design", "label": "设计稿.japk"},
+                        {"id": "popup.recent.notes", "label": "说明文档.md"},
+                        {"label": "更多历史", "submenu": [
+                            {"id": "popup.recent.old", "label": "上周的备份.japk"},
+                        ]},
+                    ]},
+                ]},
+                {"label": "编辑", "submenu": [
+                    {"id": "popup.wrap", "label": "自动换行", "type": "checkbox",
+                     "checked": state["wrap"]},
+                ]},
+                {"type": "separator"},
+                {"id": "popup.danger", "label": "删除全部文件", "danger": True},
+            ]
+
+        return [
+            {**command("popup.new", "新建文件", "Ctrl+N"), **icon},
+            command("popup.open", "打开…", "Ctrl+O"),
+            {"label": "最近打开", "submenu": [
+                {"id": "popup.recent.design", "label": "设计稿.japk"},
+                {"id": "popup.recent.notes", "label": "说明文档.md"},
+            ]},
+            {"type": "separator"},
+            {"id": "popup.toggle.icons", "label": "显示图标", "type": "checkbox",
+             "checked": state["icons"]},
+            {"id": "popup.wrap", "label": "自动换行", "type": "checkbox",
+             "checked": state["wrap"]},
+            {"type": "separator"},
+            {"id": "popup.danger", "label": "删除全部文件", "danger": True},
+        ]
+
+    def custom_context_items(self):
+        """右键区域弹出的菜单：与下拉菜单共用同一份单选/多选状态。"""
+        state = self.popup_menu_state()
+        return [
+            {"id": "popup.new", "label": "新建文件"},
+            {"id": "popup.open", "label": "打开…"},
+            {"label": "最近打开", "submenu": [
+                {"id": "popup.recent.design", "label": "设计稿.japk"},
+                {"id": "popup.recent.notes", "label": "说明文档.md"},
+            ]},
+            {"type": "separator"},
+            {"id": "popup.theme.light", "label": "浅色主题", "type": "radio",
+             "checked": state["theme"] == "light"},
+            {"id": "popup.theme.dark", "label": "深色主题", "type": "radio",
+             "checked": state["theme"] == "dark"},
+            {"id": "popup.theme.system", "label": "跟随系统", "type": "radio",
+             "checked": state["theme"] == "system"},
+            {"type": "separator"},
+            {"id": "popup.wrap", "label": "自动换行", "type": "checkbox",
+             "checked": state["wrap"]},
+            {"type": "separator"},
+            {"id": "popup.danger", "label": "删除全部文件", "danger": True},
+        ]
+
+    def apply_custom_menu_command(self, item):
+        state = self.popup_menu_state()
+        if item.startswith("popup.theme."):
+            state["theme"] = item.removeprefix("popup.theme.")
+        elif item == "popup.toggle.icons":
+            state["icons"] = not state["icons"]
+        elif item == "popup.toggle.shortcuts":
+            state["shortcuts"] = not state["shortcuts"]
+        elif item == "popup.wrap":
+            state["wrap"] = not state["wrap"]
+        elif item == "popup.reset":
+            self.custom_popup_state = None
+
+    def show_custom_popup(self, variant="basic", position=None):
+        """完全自定义的弹出菜单：直接弹在调用窗口上，不创建示例窗口。"""
+        identity = self.owned_window(None)
+        menu = Menu.build_from_template(self.native, self.custom_menu_items(variant))
+        window = Window(self.native, identity)
+        if position:
+            return menu.popup(window, x=position[0], y=position[1])
+        return menu.popup(window)
 
     def notify(self, text, title=APP_TITLE):
         params = Notification(encode(title), encode(text), None, -1, None, None, None, None)
@@ -651,6 +780,7 @@ class Playground:
             "permissions": "权限决策", "profiles": "独立 Profile",
             "menubar": "原生菜单栏",
             "splash": "窗口启动画面", "contextmenu": "网页右键菜单", "webpopup": "网页弹窗",
+            "corners": "窗口圆角",
         }
         if kind not in titles:
             raise ValueError("Unknown window type")
@@ -658,6 +788,8 @@ class Playground:
             raise ValueError("窗口启动画面需要 Windows")
         if kind == "webpopup" and not self.is_windows:
             raise ValueError("自绘网页弹窗需要 Windows")
+        if kind == "corners" and not self.is_windows:
+            raise ValueError("窗口圆角示例目前需要 Windows")
         frameless = bool(payload.get("frameless", kind == "frameless"))
 
         # 前端二级页面传来的启动参数。缺省时与原行为一致（尺寸、样式、材料都不变），
@@ -710,11 +842,13 @@ class Playground:
         # 覆盖层示例的标题栏就是它要演示的东西，允许前端改会让页面与窗口对不上。
         style = {"dwm": "default", "overlay": "BarOverlay",
                  "hidden": "hidden", "frameless": "hidden"}.get(kind, style)
+        if kind == "corners" and frameless:
+            style = "hidden"
         title = launch.get("title", "")
         if not isinstance(title, str):
             raise ValueError("Window title must be a string")
         title = title.strip()[:120] or "NEXT · " + titles[kind]
-        supports_launch_theme = kind in ("theme", "overlay", "splash")
+        supports_launch_theme = kind in ("theme", "overlay", "splash", "corners")
         requested_theme = launch.get("theme") if supports_launch_theme else None
         explicit_theme = requested_theme is not None
         theme = requested_theme or self.theme
@@ -739,8 +873,13 @@ class Playground:
                     launch.get("splashForeground"), 0xFF237B61 if theme == "Light" else 0xFF66D6AE),
                 minimum_ms=integer("splashDuration", 1400, 0, 5000),
             )
+        corner_presets = ("default", "small", "medium", "large", "extraLarge")
+        corner = launch.get("cornerRadius", "default") if kind == "corners" else "default"
+        if corner not in corner_presets:
+            raise ValueError("无效的窗口圆角挡位")
         features = WindowFeatures(content_protection=protected,
-            auto_save_state=flag("autoSaveState", False), splash=splash)
+            auto_save_state=flag("autoSaveState", False), splash=splash,
+            corner_radius=corner_presets.index(corner))
 
         material = self.validate_material(launch.get(
             "material", "mica" if kind == "overlay" and self.is_win11 else "default"))
@@ -773,6 +912,7 @@ class Playground:
         self.open_started[identity] = started
         self.windows[identity].update({"material": material, "frameless": frameless,
             "style": style, "theme": theme, "title": title,
+            **({"cornerRadius": "default" if frameless else corner} if kind == "corners" else {}),
             "width": width, "height": height, "x": x, "y": y,
             "topmost": topmost, "resizable": resizable,
             "protected": protected, "maximized": maximized,
@@ -1047,6 +1187,10 @@ class Playground:
             with self.lock:
                 self.set_example_menu(identity, self.windows[identity].get("menuChecked", True))
             return True
+        if action == "menu.popup":
+            x, y = payload.get("x"), payload.get("y")
+            position = (int(x), int(y)) if isinstance(x, int) and isinstance(y, int) else None
+            return self.show_custom_popup(str(payload.get("variant", "basic")), position)
         if action == "context.configure":
             identity = self.owned_window(None)
             if self.windows[identity]["kind"] != "contextmenu":

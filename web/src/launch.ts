@@ -4,6 +4,15 @@ type SystemMaterial = "mica" | "micaAlt" | "acrylic";
 export type Material = "default" | SystemMaterial | `${SystemMaterial}_keepActive`;
 export type LaunchTheme = "System" | "Dark" | "Light";
 export type LaunchStyle = "default" | "BarOverlay" | "hidden";
+export type LaunchCorner = "default" | "small" | "medium" | "large" | "extraLarge";
+
+export const CORNER_OPTIONS: ReadonlyArray<{ value: LaunchCorner; label: string }> = [
+  { value: "default", label: "系统默认" },
+  { value: "small", label: "小 · 4 px" },
+  { value: "medium", label: "中 · 8 px" },
+  { value: "large", label: "大 · 16 pt" },
+  { value: "extraLarge", label: "加大 · 20 pt" },
+];
 
 const MATERIAL_OPTIONS: ReadonlyArray<{ value: Material; label: string }> = [
   { value: "default", label: "无" },
@@ -36,7 +45,7 @@ export const STYLE_OPTIONS: ReadonlyArray<{ value: LaunchStyle; label: string }>
   { value: "hidden", label: "隐藏" },
 ];
 
-export type SampleField = "title" | "size" | "position" | "frameless" | "resizable" | "material" | "theme" | "flags" | "splash";
+export type SampleField = "title" | "size" | "position" | "frameless" | "style" | "cornerRadius" | "resizable" | "material" | "theme" | "flags" | "splash";
 
 /** 与宿主 `spawn` 的校验区间保持一致。 */
 export const SIZE_LIMITS = { minWidth: 480, maxWidth: 3840, minHeight: 360, maxHeight: 2160 };
@@ -61,6 +70,7 @@ export interface LaunchDraft {
   theme: LaunchTheme;
   themeCustomized?: boolean;
   style: LaunchStyle;
+  cornerRadius: LaunchCorner;
   titlebarHeight: string;
   titlebarColors: TitlebarColors;
   /** 无边框是独立参数，与标题栏样式分开设置。 */
@@ -87,6 +97,7 @@ export interface LaunchOptions {
   material: Material;
   theme?: LaunchTheme;
   style: LaunchStyle;
+  cornerRadius?: LaunchCorner;
   titlebarStyle?: TitlebarStyle;
   frameless: boolean;
   resizable: boolean;
@@ -126,6 +137,7 @@ export function defaultDraft(kind: string, theme: LaunchTheme, win11: boolean): 
     theme,
     themeCustomized: false,
     style: fixedStyle(kind) ?? (kind === "hidden" || kind === "frameless" ? "hidden" : "default"),
+    cornerRadius: kind === "corners" ? "large" : "default",
     titlebarHeight: "0",
     titlebarColors: {},
     frameless: kind === "frameless",
@@ -179,7 +191,7 @@ export function readDraft(kind: string, theme: LaunchTheme, win11: boolean, keep
   const fixed = fixedStyle(kind);
   const logo = record.splashLogoImage as Partial<SplashLogoImage> | null | undefined;
 
-  const keepStoredTheme = record["themeCustomized"] === true && (kind === "theme" || kind === "overlay" || kind === "splash");
+  const keepStoredTheme = record["themeCustomized"] === true && (kind === "theme" || kind === "overlay" || kind === "splash" || kind === "corners");
   return {
     title: text(record["title"], base.title),
     width: text(record["width"], base.width),
@@ -189,7 +201,8 @@ export function readDraft(kind: string, theme: LaunchTheme, win11: boolean, keep
     material: win11 ? pick(material, materialOptions(keepActiveBackdrop), base.material) : base.material,
     theme: keepStoredTheme ? pick(record["theme"], THEME_OPTIONS, base.theme) : base.theme,
     themeCustomized: keepStoredTheme,
-    style: fixed ?? base.style,
+    style: fixed ?? (kind === "corners" ? pick(record.style, STYLE_OPTIONS, base.style) : base.style),
+    cornerRadius: pick(record.cornerRadius, CORNER_OPTIONS, base.cornerRadius),
     titlebarHeight: text(record.titlebarHeight, base.titlebarHeight),
     titlebarColors: readTitlebarColors(record.titlebarColors),
     frameless: flag(record["frameless"], base.frameless),
@@ -241,7 +254,7 @@ function optionalInt(input: string, limit = 20000): number | null {
 export function toLaunch(kind: string, draft: LaunchDraft): LaunchOptions {
   const size = defaultSize(kind);
   const titlebarHeight = kind === "dwm" ? parseTitlebarHeight(draft.titlebarHeight) : null;
-  const sendsTheme = kind === "theme" || kind === "overlay" || kind === "splash";
+  const sendsTheme = kind === "theme" || kind === "overlay" || kind === "splash" || kind === "corners";
   return {
     title: draft.title.trim().slice(0, 120),
     width: clampInt(draft.width, size.width, SIZE_LIMITS.minWidth, SIZE_LIMITS.maxWidth),
@@ -251,6 +264,7 @@ export function toLaunch(kind: string, draft: LaunchDraft): LaunchOptions {
     material: draft.material,
     ...(sendsTheme ? { theme: draft.theme } : {}),
     style: fixedStyle(kind) ?? draft.style,
+    ...(kind === "corners" ? { cornerRadius: draft.cornerRadius } : {}),
     titlebarStyle: titlebarHeight === null ? undefined : { height: titlebarHeight, colors: draft.titlebarColors },
     frameless: draft.frameless,
     resizable: draft.resizable,

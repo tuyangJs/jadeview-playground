@@ -4,7 +4,7 @@ import { api } from "../../bridge";
 import { ColorPicker } from "../../components/ColorPicker";
 import { Button, Select, Switch } from "../../components/controls";
 import { TitlebarStyleFields } from "../../components/TitlebarStyleFields";
-import { materialOptions } from "../../launch";
+import { CORNER_OPTIONS, materialOptions } from "../../launch";
 import { parseTitlebarHeight, type TitlebarColors } from "../../lib/titlebarStyle";
 import { Badge, Card, Code, Foot, Group, Hint, Readout, Row } from "../../components/primitives";
 import type { DemoProps } from "./types";
@@ -64,26 +64,36 @@ export function TitlebarComponents({ runtime, window, refresh, toast, noIcon = f
   );
 }
 
-/** DWM 默认标题栏示例：边框、组件、样式和一段可回退的历史。 */
-export function DwmDemo(props: DemoProps) {
-  const { runtime, snapshot, window, refresh, toast } = props;
-  const [height, setHeight] = useState(() => String(window.titlebarHeight ?? 0));
-  const [colors, setColors] = useState<TitlebarColors>(() => window.titlebarColors ?? {});
-  const [applying, setApplying] = useState(false);
-  const [changingBorder, setChangingBorder] = useState(false);
-  const heightDip = parseTitlebarHeight(height);
+function ResizableBorderRow({ window, refresh, toast }: Pick<DemoProps, "window" | "refresh" | "toast">) {
+  const [busy, setBusy] = useState(false);
 
   const changeBorder = async (resizable: boolean) => {
-    setChangingBorder(true);
+    setBusy(true);
     try {
       await api.windowStyle(window.id, "resizable", { value: resizable });
       await refresh();
     } catch (error) {
       toast(error instanceof Error ? error.message : String(error), "error");
     } finally {
-      setChangingBorder(false);
+      setBusy(false);
     }
   };
+
+  return (
+    <Row label="可调整边框">
+      <Switch label="可调整边框" checked={window.resizable} disabled={busy}
+        onChange={(next) => void changeBorder(next)} />
+    </Row>
+  );
+}
+
+/** DWM 默认标题栏示例：边框、组件、样式和一段可回退的历史。 */
+export function DwmDemo(props: DemoProps) {
+  const { runtime, snapshot, window, refresh, toast } = props;
+  const [height, setHeight] = useState(() => String(window.titlebarHeight ?? 0));
+  const [colors, setColors] = useState<TitlebarColors>(() => window.titlebarColors ?? {});
+  const [applying, setApplying] = useState(false);
+  const heightDip = parseTitlebarHeight(height);
 
   const applyStyle = async () => {
     if (heightDip === null) return;
@@ -109,14 +119,7 @@ export function DwmDemo(props: DemoProps) {
     <>
       <Group>
         <Card>
-          <Row label="可调整边框">
-            <Switch
-              label="可调整边框"
-              checked={window.resizable}
-              disabled={changingBorder}
-              onChange={(next) => void changeBorder(next)}
-            />
-          </Row>
+          <ResizableBorderRow window={window} refresh={refresh} toast={toast} />
         </Card>
       </Group>
 
@@ -317,6 +320,18 @@ export function FramelessDemo({ window }: DemoProps) {
 }
 
 /** 主题与背景材料。 */
+export function CornersDemo({ window, refresh, toast }: DemoProps) {
+  const current = CORNER_OPTIONS.find((item) => item.value === window.cornerRadius)?.label ?? "系统默认";
+  return (
+    <Group>
+      <Card>
+        <Row label="当前窗框"><Readout>{window.frameless ? "无边框" : current}</Readout></Row>
+        <ResizableBorderRow window={window} refresh={refresh} toast={toast} />
+      </Card>
+    </Group>
+  );
+}
+
 export function ThemeDemo({ runtime, window, refresh, toast }: DemoProps) {
   const [busy, setBusy] = useState(false);
 
