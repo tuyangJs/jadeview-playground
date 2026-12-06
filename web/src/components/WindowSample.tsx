@@ -36,7 +36,7 @@ export function WindowSample({
   host?: HostDescriptor;
   unsupportedReason?: string | null;
 }) {
-  const { draft, options, update, reset } = useLaunchState(kind, theme, win11, keepActiveBackdrop);
+  const { draft, options, update, reset } = useLaunchState(kind, theme, isWindows, win11, keepActiveBackdrop);
   const showTitlebarStyle = kind === "dwm" && isWindows;
   const logoInput = useRef<HTMLInputElement>(null);
   const [logoBusy, setLogoBusy] = useState(false);
@@ -219,12 +219,12 @@ export function WindowSample({
           <Select
             label="背景材料"
             value={draft.material}
-            options={materialOptions(keepActiveBackdrop)}
-            disabled={!win11}
+            options={materialOptions(isWindows, win11, keepActiveBackdrop)}
+            disabled={!isWindows}
             onChange={(value) => update({ material: value })}
           />
         </div>
-        {win11 ? null : <p className="pg-param__note">需要 Windows 11</p>}
+        {isWindows ? null : <p className="pg-param__note">需要 Windows</p>}
       </div>
     ),
     theme: (
@@ -325,7 +325,7 @@ export function WindowSample({
         <Card>
           <div className="pg-launch-bar">
             {window ? <span className="pg-launch-state"><span aria-hidden="true" />窗口已打开</span> : null}
-            <Button variant="primary" busy={launcher.busy === kind}
+            <Button variant="primary" busy={launcher.busy.has(kind)}
               disabled={!canRun || logoBusy || (showTitlebarStyle && !options.titlebarStyle)} onClick={run}>
               {window ? "重新运行" : "运行示例"}
             </Button>

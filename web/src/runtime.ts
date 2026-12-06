@@ -25,6 +25,7 @@ export function useRuntime(): RuntimeState {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [error, setError] = useState<string | null>(null);
   const alive = useRef(true);
+  const snapshotRequests = useRef({ issued: 0, applied: 0 });
 
   useEffect(() => {
     alive.current = true;
@@ -35,6 +36,7 @@ export function useRuntime(): RuntimeState {
 
   useEffect(() => {
     let cancelled = false;
+    let retryTimer: number | undefined;
     const started = performance.now();
     const connect = async (attempt: number): Promise<void> => {
       try {
@@ -50,21 +52,26 @@ export function useRuntime(): RuntimeState {
           setError(cause instanceof Error ? cause.message : String(cause));
           return;
         }
-        window.setTimeout(() => void connect(attempt + 1), HELLO_DELAY);
+        retryTimer = window.setTimeout(() => void connect(attempt + 1), HELLO_DELAY);
       }
     };
     void connect(0);
     return () => {
       cancelled = true;
+      window.clearTimeout(retryTimer);
     };
   }, []);
 
   const refresh = useCallback(async () => {
+    const request = ++snapshotRequests.current.issued;
     try {
       const next = await api.snapshot();
-      if (alive.current) setSnapshot(next);
-    } catch (cause) {
-      if (alive.current) setError(cause instanceof Error ? cause.message : String(cause));
+      if (alive.current && request > snapshotRequests.current.applied) {
+        snapshotRequests.current.applied = request;
+        setSnapshot(next);
+      }
+    } catch {
+      // A missed poll leaves the last snapshot usable while the next poll retries.
     }
   }, []);
 

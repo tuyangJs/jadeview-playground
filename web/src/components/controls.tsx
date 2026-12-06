@@ -163,6 +163,7 @@ export function Select<T extends string>({
 export function Button({
   children,
   onClick,
+  type = "button",
   variant = "default",
   busy = false,
   disabled = false,
@@ -171,6 +172,7 @@ export function Button({
 }: {
   children: ReactNode;
   onClick?: () => void;
+  type?: "button" | "submit";
   variant?: "primary" | "plain" | "danger" | "default";
   busy?: boolean;
   disabled?: boolean;
@@ -181,7 +183,7 @@ export function Button({
     .filter(Boolean)
     .join(" ");
   return (
-    <button type="button" className={className} disabled={disabled || busy} title={title} onClick={onClick}>
+    <button type={type} className={className} disabled={disabled || busy} title={title} onClick={onClick}>
       {busy ? <Spinner /> : icon ? <ButtonIcon name={icon} /> : null}
       {children}
     </button>

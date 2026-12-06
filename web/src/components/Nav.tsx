@@ -1,4 +1,4 @@
-import { AnimatePresence, animate, motion, useMotionValue, useReducedMotionConfig, useTransform, type Transition } from "motion/react";
+import { AnimatePresence, animate, motion, useIsPresent, useMotionValue, useReducedMotionConfig, useTransform, type Transition } from "motion/react";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
@@ -54,7 +54,7 @@ export function Nav({
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(
     () => new Set(activeGroup ? [activeGroup] : []),
   );
-  const [flyout, setFlyout] = useState<{ item: NavItem; anchor: HTMLElement } | null>(null);
+  const [flyout, setFlyout] = useState<{ item: NavItem; anchor: HTMLElement; keyboard: boolean } | null>(null);
   const closeTimer = useRef<number | undefined>(undefined);
   const flyoutRef = useRef<HTMLDivElement>(null);
   const navRef = useRef<HTMLElement>(null);
@@ -75,17 +75,17 @@ export function Nav({
   const scheduleClose = useCallback(() => {
     clearCloseTimer();
     closeTimer.current = window.setTimeout(() => {
-      setFlyout(null);
+      if (!flyoutRef.current?.contains(document.activeElement)) setFlyout(null);
     }, 160);
   }, [clearCloseTimer]);
 
-  const openFlyout = useCallback((item: NavItem, anchor: HTMLElement) => {
+  const openFlyout = useCallback((item: NavItem, anchor: HTMLElement, keyboard = false) => {
     clearCloseTimer();
     if (!collapsed || !item.children?.length) {
       setFlyout(null);
       return;
     }
-    setFlyout({ item, anchor });
+    setFlyout({ item, anchor, keyboard });
   }, [clearCloseTimer, collapsed]);
 
   useEffect(() => {
@@ -266,9 +266,10 @@ export function Nav({
                   title={collapsed && !hasSubmenu ? item.label : undefined}
                   aria-label={item.label}
                   aria-current={current ? "page" : undefined}
-                  aria-expanded={hasSubmenu && !collapsed ? open : undefined}
+                  aria-expanded={hasSubmenu ? (collapsed ? flyout?.item.id === item.id : open) : undefined}
                   aria-haspopup={collapsed && hasSubmenu ? "menu" : undefined}
-                  aria-controls={hasSubmenu ? submenuId : undefined}
+                  aria-controls={hasSubmenu && !collapsed ? submenuId
+                    : flyout?.item.id === item.id ? submenuId + "-compact" : undefined}
                   data-selected={selected ? "true" : undefined}
                   onPointerEnter={(event) => {
                     if (collapsed && hasSubmenu) openFlyout(item, event.currentTarget);
@@ -279,6 +280,12 @@ export function Nav({
                   }}
                   onFocus={(event) => {
                     if (collapsed && hasSubmenu) openFlyout(item, event.currentTarget);
+                  }}
+                  onKeyDown={(event) => {
+                    if (!collapsed || !hasSubmenu || event.key !== "ArrowRight") return;
+                    event.preventDefault();
+                    event.stopPropagation();
+                    openFlyout(item, event.currentTarget, true);
                   }}
                   onClick={() => activate(item, open)}>
                   <span className="app-tabs__icon">{item.icon}</span>
@@ -345,14 +352,21 @@ export function Nav({
             <CompactFlyout
               key={flyout.item.id}
               ref={flyoutRef}
+              id={`${groupId}-${flyout.item.id}-compact`}
               item={flyout.item}
               anchor={flyout.anchor}
+              keyboard={flyout.keyboard}
               activeExample={activeExample}
               openKinds={openKinds}
               reduceMotion={reduceMotion}
               onPointerEnter={clearCloseTimer}
               onPointerLeave={scheduleClose}
+              onDismiss={() => {
+                flyout.anchor.focus({ preventScroll: true });
+                setFlyout(null);
+              }}
               onNavigate={(path) => {
+                flyout.anchor.focus({ preventScroll: true });
                 setFlyout(null);
                 onNavigate(path);
               }}
@@ -367,26 +381,33 @@ export function Nav({
 
 function CompactFlyout({
   ref,
+  id,
   item,
   anchor,
+  keyboard,
   activeExample,
   openKinds,
   reduceMotion,
   onPointerEnter,
   onPointerLeave,
+  onDismiss,
   onNavigate,
 }: {
   ref: React.RefObject<HTMLDivElement | null>;
+  id: string;
   item: NavItem;
   anchor: HTMLElement;
+  keyboard: boolean;
   activeExample: string | null;
   openKinds: ReadonlySet<string>;
   reduceMotion: boolean | null;
   onPointerEnter: () => void;
   onPointerLeave: () => void;
+  onDismiss: () => void;
   onNavigate: (path: string) => void;
 }) {
   const [pos, setPos] = useState({ top: 0, left: 0, shown: false });
+  const isPresent = useIsPresent();
 
   useLayoutEffect(() => {
     const popup = ref.current;
@@ -397,13 +418,20 @@ function CompactFlyout({
     const top = Math.max(8, Math.min(rect.top, window.innerHeight - popRect.height - 8));
     setPos({ top, left, shown: true });
   }, [anchor, item.id, ref]);
+  useLayoutEffect(() => {
+    if (keyboard && pos.shown) {
+      ref.current?.querySelector<HTMLButtonElement>(".pg-nav-flyout__item")?.focus();
+    }
+  }, [keyboard, pos.shown, ref]);
 
   return (
     <motion.div
       ref={ref}
+      id={id}
       className="pg-nav-flyout"
       role="menu"
       aria-label={item.label}
+      inert={!isPresent}
       style={{ top: pos.top, left: pos.left, visibility: pos.shown ? "visible" : "hidden" }}
       initial={reduceMotion ? false : { opacity: 0, x: -8, scale: 0.98 }}
       animate={{ opacity: 1, x: 0, scale: 1 }}
@@ -411,8 +439,24 @@ function CompactFlyout({
       transition={reduceMotion ? IMMEDIATE : FADE}
       onPointerEnter={onPointerEnter}
       onPointerLeave={onPointerLeave}
+      onKeyDown={(event) => {
+        if (event.key === "Escape" || event.key === "ArrowLeft" || event.key === "Tab") {
+          if (event.key !== "Tab") event.preventDefault();
+          event.stopPropagation();
+          onDismiss();
+          return;
+        }
+        const items = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'));
+        const current = items.findIndex((button) => button === event.target);
+        const next = event.key === "ArrowDown" ? (current + 1) % items.length
+          : event.key === "ArrowUp" ? (current + items.length - 1) % items.length
+          : event.key === "Home" ? 0 : event.key === "End" ? items.length - 1 : -1;
+        if (!items[next]) return;
+        event.preventDefault();
+        items[next].focus();
+      }}
     >
-      <button type="button" className="pg-nav-flyout__head" onClick={() => onNavigate(item.path)}>
+      <button type="button" role="menuitem" tabIndex={-1} className="pg-nav-flyout__head" onClick={() => onNavigate(item.path)}>
         <span>{item.label}</span>
       </button>
       <div className="pg-nav-flyout__items">
@@ -424,6 +468,7 @@ function CompactFlyout({
               key={child.id}
               type="button"
               role="menuitem"
+              tabIndex={-1}
               className="pg-nav-flyout__item"
               data-selected={selected ? "true" : undefined}
               onClick={() => onNavigate(examplePath(child.id))}

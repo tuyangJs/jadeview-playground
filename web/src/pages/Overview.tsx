@@ -11,10 +11,12 @@ import { ExampleList, highlightSearch } from "./GroupPage";
 export function Overview({
   query,
   openKinds,
+  openCount,
   runtime,
 }: {
   query: string;
   openKinds?: ReadonlySet<string>;
+  openCount: number;
   runtime?: RuntimeInfo;
 }) {
   const slots = usePlaygroundSlots();
@@ -38,7 +40,6 @@ export function Overview({
 
   const totalExamples = Object.keys(allExamples).length;
   const matchCount = groups.reduce((acc, group) => acc + group.items.length, 0);
-  const openCount = openKinds?.size ?? 0;
   const hostName = runtime?.host?.name || runtime?.host?.language;
 
   return (
@@ -77,7 +78,7 @@ export function Overview({
             </div>
             <div className="pg-stat">
               <span className="pg-stat__value mono">{openCount}</span>
-              <span className="pg-stat__label">运行中窗口</span>
+              <span className="pg-stat__label">已打开的示例窗口</span>
             </div>
           </div>
         </section>

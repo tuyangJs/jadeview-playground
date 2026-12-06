@@ -1,6 +1,6 @@
 import { parseTitlebarHeight, readTitlebarColors, type TitlebarColors, type TitlebarStyle } from "./lib/titlebarStyle";
 
-type SystemMaterial = "mica" | "micaAlt" | "acrylic";
+type SystemMaterial = "mica" | "micaAlt" | "jademica" | "acrylic";
 export type Material = "default" | SystemMaterial | `${SystemMaterial}_keepActive`;
 export type LaunchTheme = "System" | "Dark" | "Light";
 export type LaunchStyle = "default" | "BarOverlay" | "hidden";
@@ -18,19 +18,23 @@ const MATERIAL_OPTIONS: ReadonlyArray<{ value: Material; label: string }> = [
   { value: "default", label: "无" },
   { value: "mica", label: "Mica" },
   { value: "micaAlt", label: "Mica Alt" },
+  { value: "jademica", label: "JadeMica" },
   { value: "acrylic", label: "Acrylic" },
 ];
 
 const KEEP_ACTIVE_MATERIAL_OPTIONS: typeof MATERIAL_OPTIONS = [
   { value: "mica_keepActive", label: "Mica（失焦保留）" },
   { value: "micaAlt_keepActive", label: "Mica Alt（失焦保留）" },
+  { value: "jademica_keepActive", label: "JadeMica（失焦保留）" },
   { value: "acrylic_keepActive", label: "Acrylic（失焦保留）" },
 ];
 
-export function materialOptions(keepActiveBackdrop: boolean) {
-  return keepActiveBackdrop
-    ? [...MATERIAL_OPTIONS, ...KEEP_ACTIVE_MATERIAL_OPTIONS]
-    : MATERIAL_OPTIONS;
+export function materialOptions(isWindows: boolean, win11: boolean, keepActiveBackdrop: boolean) {
+  return [...MATERIAL_OPTIONS, ...KEEP_ACTIVE_MATERIAL_OPTIONS].filter(({ value }) => {
+    if (value === "default") return true;
+    if (value === "jademica" || value === "jademica_keepActive") return isWindows;
+    return win11 && (!value.endsWith("_keepActive") || keepActiveBackdrop);
+  });
 }
 
 export const THEME_OPTIONS: ReadonlyArray<{ value: LaunchTheme; label: string }> = [
@@ -173,7 +177,7 @@ function readSplashColor(value: unknown): string | null {
 }
 
 /** 读出该示例上次用的参数；没存过、或存的东西不合法时回到默认值。 */
-export function readDraft(kind: string, theme: LaunchTheme, win11: boolean, keepActiveBackdrop: boolean): LaunchDraft {
+export function readDraft(kind: string, theme: LaunchTheme, isWindows: boolean, win11: boolean, keepActiveBackdrop: boolean): LaunchDraft {
   const base = defaultDraft(kind, theme, win11);
   let stored: unknown = null;
   try {
@@ -198,7 +202,7 @@ export function readDraft(kind: string, theme: LaunchTheme, win11: boolean, keep
     height: text(record["height"], base.height),
     x: text(record["x"], base.x),
     y: text(record["y"], base.y),
-    material: win11 ? pick(material, materialOptions(keepActiveBackdrop), base.material) : base.material,
+    material: pick(material, materialOptions(isWindows, win11, keepActiveBackdrop), base.material),
     theme: keepStoredTheme ? pick(record["theme"], THEME_OPTIONS, base.theme) : base.theme,
     themeCustomized: keepStoredTheme,
     style: fixed ?? (kind === "corners" ? pick(record.style, STYLE_OPTIONS, base.style) : base.style),

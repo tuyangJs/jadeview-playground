@@ -364,20 +364,20 @@ export function ThemeDemo({ runtime, window, refresh, toast }: DemoProps) {
             ]}
           />
         </Row>
-        <Row label="背景材料" hint={runtime.win11 ? "透出桌面壁纸与系统模糊" : "需要 Windows 11"}>
+        <Row label="背景材料">
           <Select
             label="背景材料"
             value={window.material}
-            disabled={busy || !runtime.win11}
+            disabled={busy || runtime.platform !== "Windows"}
             onChange={(next) => void change("material", next)}
-            options={materialOptions(runtime.keepActiveBackdrop)}
+            options={materialOptions(runtime.platform === "Windows", runtime.win11, runtime.keepActiveBackdrop)}
           />
         </Row>
         <Row label="菜单栏">
           <Switch label="菜单栏" checked={window.menuBarVisible ?? false} disabled={busy}
             onChange={(next) => void change("menubar", next)} />
         </Row>
-        <Foot>失焦保留需要 Windows 11 22H2 或更新版本，以及与宿主进程架构匹配的 Windows App Runtime 1.8。</Foot>
+        <Foot>JadeMica（jademica）跟随 Wallpaper Engine 动态壁纸。动态壁纸不可用时，Windows 10 使用系统壁纸配色，Windows 11 22H2 及以上显示普通云母。</Foot>
       </Card>
     </Group>
   );

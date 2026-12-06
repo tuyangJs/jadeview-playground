@@ -118,10 +118,11 @@ function MainWindow({ material }: { material: boolean }) {
     location.pathname === groupPath(group.id) || group.items.some((kind) => location.pathname === `/examples/${kind}`),
   )?.id ?? null;
   const activeExample = exampleOfPath(location.pathname);
-  const openKinds = useMemo(
-    () => new Set((snapshot?.windows ?? []).map((item) => item.kind)),
+  const openedExamples = useMemo(
+    () => (snapshot?.windows ?? []).filter((item) => item.id !== snapshot?.appWindowId && item.state === 4),
     [snapshot],
   );
+  const openKinds = useMemo(() => new Set(openedExamples.map((item) => item.kind)), [openedExamples]);
 
   const sideWidth = useMotionValue(effectiveCollapsed ? SIDEBAR_RAIL_WIDTH : SIDEBAR_WIDTH);
   const sideWidthCss = useTransform(sideWidth, (value) => `${value}px`);
@@ -229,7 +230,8 @@ function MainWindow({ material }: { material: boolean }) {
     return (
       <div className="pg-page-host">
         <Routes key={location.pathname}>
-          <Route path="/overview" element={<Overview query={query} openKinds={openKinds} runtime={runtime} />} />
+          <Route path="/overview" element={<Overview query={query} openKinds={openKinds}
+            openCount={openedExamples.length} runtime={runtime} />} />
           <Route path="/groups/:groupId" element={<GroupRoute openKinds={openKinds} />} />
           <Route
             path="/examples/:kind"
@@ -349,6 +351,17 @@ function MainWindow({ material }: { material: boolean }) {
 
 function TitlebarSearch({ query, onSearch }: { query: string; onSearch: (query: string) => void }) {
   const input = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    const focusSearch = (event: KeyboardEvent) => {
+      if (event.key.toLowerCase() !== "k" || !(event.ctrlKey || event.metaKey)
+        || event.altKey || event.shiftKey || event.isComposing) return;
+      event.preventDefault();
+      input.current?.focus();
+      input.current?.select();
+    };
+    window.addEventListener("keydown", focusSearch);
+    return () => window.removeEventListener("keydown", focusSearch);
+  }, []);
   const clear = () => {
     onSearch("");
     input.current?.focus();
@@ -358,9 +371,10 @@ function TitlebarSearch({ query, onSearch }: { query: string; onSearch: (query: 
     <form className="pg-search" role="search" jade-region-no-drag=""
       onSubmit={(event) => event.preventDefault()}>
       <input ref={input} type="search" aria-label="搜索示例或 API" placeholder="搜索示例或 API"
+        aria-keyshortcuts="Control+K Meta+K"
         value={query} onChange={(event) => onSearch(event.target.value)}
         onKeyDown={(event) => {
-          if (event.key === "Escape" && query) {
+          if (event.key === "Escape" && query && !event.nativeEvent.isComposing) {
             event.preventDefault();
             clear();
           }

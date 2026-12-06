@@ -400,7 +400,7 @@ func (h *host) spawn(kind string, l launch) (any, error) {
 	if !validMaterial(o.BackgroundMaterial) {
 		return nil, errors.New("无效的背景材质或系统不支持")
 	}
-	o.Transparent = kind == "theme" && jade.IsWindows11() || o.BackgroundMaterial != "default"
+	o.Transparent = kind == "theme" && runtime.GOOS == "windows" || o.BackgroundMaterial != "default"
 	o.BackgroundColor = "#202020ff"
 	if o.Theme == "Light" {
 		o.BackgroundColor = "#f3f3f3ff"
@@ -466,6 +466,8 @@ func validMaterial(s string) bool {
 		return true
 	}
 	switch strings.TrimSuffix(s, "_keepActive") {
+	case "jademica":
+		return runtime.GOOS == "windows"
 	case "mica", "micaAlt", "acrylic":
 		return jade.IsWindows11()
 	}

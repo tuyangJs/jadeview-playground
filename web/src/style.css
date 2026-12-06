@@ -371,7 +371,7 @@ button:disabled, input:disabled, textarea:disabled { opacity: .52; cursor: defau
 }
 .menu__item--active, .menu__item:hover { background: var(--hover); }
 .menu__item--on.menu__item--active, .menu__item--on:hover { background: var(--hover); }
-.menu__search { padding: 3px 3px 6px; }
+.menu__search { flex: none; padding: 3px 3px 6px; }
 .menu__empty { margin: 0; padding: 8px; color: var(--text-2); }
 .os-theme-qiling { --os-handle-bg: var(--fill-strong); --os-handle-bg-hover: var(--text-3); }
 

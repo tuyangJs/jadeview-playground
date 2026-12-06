@@ -22,11 +22,13 @@ export function Select({ items, value, label, disabled, title, menuMaxHeight, se
   const [query, setQuery] = useState("");
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const search = useRef({ text: "", at: 0 });
   /** 中文输入法是否正在组词（组词期间不过滤，见输入框的 composition 处理） */
   const composing = useRef(false);
-  const [pos, setPos] = useState({ top: 0, left: 0, width: 0, shown: false });
+  const [pos, setPos] = useState({ top: 0, left: 0, width: 0, heightLimit: 0, shown: false });
+  const listMaxHeight = menuMaxHeight ?? 320;
   const opened = open && !disabled && items.length > 0;
   /*
    * 过滤只在弹层里做，不改 `items`：`active` 与 `pick` 都按过滤后的列表走，
@@ -108,23 +110,28 @@ export function Select({ items, value, label, disabled, title, menuMaxHeight, se
   useLayoutEffect(() => {
     const trigger = triggerRef.current, menu = menuRef.current;
     if (!opened || !trigger || !menu) return;
-    const rect = trigger.getBoundingClientRect(), size = menu.getBoundingClientRect();
-    /*
-     * 弹层至少和触发器等宽。
-     * `.menu` 自身是内容自适应（min-width 108px），遇到「锯木厂」这种短选项就会缩成
-     * 一条比触发器窄的窄缝，鼠标要往回够才能点，看着也别扭。下拉的弹层比触发器窄没有任何好处。
-     */
-    const width = Math.max(rect.width, size.width);
+    const rect = trigger.getBoundingClientRect();
+    const width = Math.min(Math.max(rect.width, menu.offsetWidth), Math.max(0, window.innerWidth - 16));
     const below = rect.bottom + 6;
-    setPos({ top: below + size.height <= window.innerHeight - 8 ? below : Math.max(8, rect.top - 6 - size.height),
-      left: Math.max(8, Math.min(rect.right - width, window.innerWidth - width - 8)), width, shown: true });
-  }, [opened, items.length]);
+    const spaceBelow = Math.max(0, window.innerHeight - 8 - below);
+    const spaceAbove = Math.max(0, rect.top - 14);
+    const desiredHeight = Math.min(listMaxHeight, menu.offsetHeight);
+    const above = desiredHeight > spaceBelow && spaceAbove > spaceBelow;
+    const heightLimit = Math.min(listMaxHeight, above ? spaceAbove : spaceBelow);
+    setPos({
+      top: above ? rect.top - 6 - Math.min(desiredHeight, heightLimit) : below,
+      left: Math.max(8, Math.min(rect.right - width, window.innerWidth - width - 8)),
+      width,
+      heightLimit,
+      shown: true,
+    });
+  }, [opened, items.length, listMaxHeight]);
   useLayoutEffect(() => {
     if (!opened || !pos.shown) return;
     // 可搜索时焦点在输入框上；否则直接落到当前项，方向键立刻可用
-    if (searchable) { inputRef.current?.focus({ preventScroll: true }); return; }
     const option = menuRef.current?.querySelectorAll<HTMLButtonElement>('[role="option"]')[Math.min(active, visible.length - 1)];
-    option?.focus({ preventScroll: true });
+    if (searchable) inputRef.current?.focus({ preventScroll: true });
+    else option?.focus({ preventScroll: true });
     /*
      * 只滚菜单自己，绝不用 `scrollIntoView`。
      *
@@ -132,12 +139,12 @@ export function Select({ items, value, label, disabled, title, menuMaxHeight, se
      * 于是按方向键会滚一下页面，而下面的全局滚动监听把"菜单外的滚动"当成
      * "用户滚走了"直接关闭下拉：现象就是**按 ↓ 菜单消失**。
      */
-    const menu = menuRef.current;
+    const menu = searchable ? listRef.current : menuRef.current;
     if (menu && option) {
-      const top = option.offsetTop;
-      const bottom = top + option.offsetHeight;
-      if (top < menu.scrollTop) menu.scrollTop = top;
-      else if (bottom > menu.scrollTop + menu.clientHeight) menu.scrollTop = bottom - menu.clientHeight;
+      const bounds = menu.getBoundingClientRect();
+      const item = option.getBoundingClientRect();
+      if (item.top < bounds.top) menu.scrollTop += item.top - bounds.top;
+      else if (item.bottom > bounds.bottom) menu.scrollTop += item.bottom - bounds.bottom;
     }
   }, [opened, pos.shown, active, visible.length, searchable]);
   useEffect(() => {
@@ -161,8 +168,7 @@ export function Select({ items, value, label, disabled, title, menuMaxHeight, se
       window.removeEventListener("resize", resize); window.removeEventListener("scroll", scroll, true);
     };
   }, [opened]);
-  const listMaxHeight = typeof window === "undefined" ? menuMaxHeight ?? 320
-    : Math.min(menuMaxHeight ?? 320, window.innerHeight - 16);
+  const heightLimit = pos.shown ? pos.heightLimit : listMaxHeight;
   const move = (delta: number) => setActive(previous =>
     (previous + delta + visible.length) % Math.max(1, visible.length));
   return <>
@@ -196,9 +202,11 @@ export function Select({ items, value, label, disabled, title, menuMaxHeight, se
       aria-activedescendant={opened && visible[Math.min(active, visible.length - 1)] ? `${id}-opt-${Math.min(active, visible.length - 1)}` : undefined}
       data-focus-owner={id + "-trigger"} className="menu"
       style={{ top: pos.top, left: pos.left, visibility: pos.shown ? "visible" : "hidden",
-        minWidth: pos.width || undefined, zIndex: menuZIndex,
+        width: pos.shown ? pos.width : undefined, maxWidth: "calc(100vw - 16px)",
+        maxHeight: heightLimit, zIndex: menuZIndex,
         // 可搜索时滚动条交给里面的列表，搜索框不跟着滚走
-        ...(searchable ? {} : { maxHeight: listMaxHeight, overflowY: "auto" as const }) }}
+        ...(searchable ? { display: "flex", flexDirection: "column", overflowY: "hidden" as const }
+          : { overflowY: "auto" as const }) }}
       onKeyDown={event => {
         if (event.nativeEvent.isComposing) return;
         if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); close(true); return; }
@@ -235,8 +243,8 @@ export function Select({ items, value, label, disabled, title, menuMaxHeight, se
           onCompositionEnd={event => { composing.current = false; setQuery(event.currentTarget.value); }}
           onChange={event => { if (!composing.current) setQuery(event.target.value); }} />
       </div>}
-      <ScrollArea enabled={searchable} className={searchable ? "menu__list" : undefined}
-        style={searchable ? { maxHeight: listMaxHeight - 44, overflowY: "auto" } : undefined}>
+      <ScrollArea ref={listRef} enabled={searchable} className={searchable ? "menu__list" : undefined}
+        style={searchable ? { minHeight: 0, overflowY: "auto" } : undefined}>
         {visible.map((item, index) => <button key={item.value} id={`${id}-opt-${index}`} type="button" role="option" aria-selected={item.value === value}
           tabIndex={-1}
           /*

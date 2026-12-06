@@ -65,7 +65,7 @@ LIGHT_WINDOW_BACKGROUND = "#f3f3f3"
 MAIN_TITLEBAR_HEIGHT = 48
 DWMSBT_MIN_BUILD = 22621
 VER_NT_WORKSTATION = 1
-MATERIALS = {"default", "mica", "micaAlt", "acrylic", "mica_keepActive", "micaAlt_keepActive", "acrylic_keepActive"}
+MATERIALS = {"default", "mica", "micaAlt", "jademica", "acrylic", "mica_keepActive", "micaAlt_keepActive", "jademica_keepActive", "acrylic_keepActive"}
 
 
 def windows_system_dark() -> bool:
@@ -736,9 +736,10 @@ class Playground:
     def validate_material(self, value):
         if not isinstance(value, str) or value not in MATERIALS:
             raise ValueError("未知的背景材料")
-        if value != "default" and not self.is_win11:
-            raise ValueError("背景材料需要 Windows 11")
-        if value.endswith("_keepActive") and not self.keep_active_backdrop:
+        if value in ("jademica", "jademica_keepActive"):
+            if not self.is_windows or sys.getwindowsversion().build < 17134:
+                raise ValueError("jademica 需要 Windows 10 1803 或更新版本")
+        elif value != "default" and not self.keep_active_backdrop:
             raise ValueError("此背景材料需要 Windows 11 22H2 或更新版本")
         return value
 
@@ -882,7 +883,7 @@ class Playground:
             corner_radius=corner_presets.index(corner))
 
         material = self.validate_material(launch.get(
-            "material", "mica" if kind == "overlay" and self.is_win11 else "default"))
+            "material", "mica" if kind == "overlay" and self.keep_active_backdrop else "default"))
         # 背景材料示例在运行时才切换 Mica / Acrylic，set_window_backdrop 只改 DWM 属性，
         # 不会回填窗口底色。窗口与 WebView 必须从创建起就是透明底，否则会盖住材质。
         transparent_view = kind == "theme" or material != "default"
@@ -1074,8 +1075,6 @@ class Playground:
                 else:
                     self.apply_window_theme(identity, value, follow_main=False)
             elif operation == "material":
-                if not self.is_win11:
-                    raise ValueError("Background materials require Windows 11")
                 value = self.validate_material(payload["value"])
                 n.accepted("set_window_backdrop", identity, encode(value))
                 self.windows[identity]["material"] = value

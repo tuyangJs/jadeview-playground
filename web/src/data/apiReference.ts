@@ -104,7 +104,7 @@ export const API_REFERENCE: Readonly<Record<string, ApiReference>> = {
   },
   set_window_backdrop: {
     signature: "int32_t set_window_backdrop(uint32_t window_id, const char* material)",
-    summary: "选择窗口背景材料，例如 mica、micaAlt 或 acrylic。",
+    summary: "选择窗口背景材料，例如 mica、micaAlt、jademica 或 acrylic。",
     details: "添加 _keepActive 可在失焦时保留 Windows 原生材质。窗口、WebView 和页面背景需要透明。",
   },
   set_window_size: {

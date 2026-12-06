@@ -53,40 +53,45 @@ export function WebPopupDemo({ runtime }: { runtime: RuntimeInfo }) {
     <>
       <Group>
         <Card>
-          <div className="pg-launch-bar">
-            <Button variant="primary" disabled={!supported} onClick={openPopup}>打开网页弹窗</Button>
-          </div>
-          <div className="pg-launch-options">
-            <div className="pg-param">
-              <span className="pg-param__label">网页地址</span>
-              <TextField
-                value={url}
-                onChange={setUrl}
-                placeholder={DEFAULT_WEB_POPUP.url}
-                aria-label="网页地址"
-                disabled={!supported}
-              />
+          <form onSubmit={(event) => {
+            event.preventDefault();
+            if (supported) openPopup();
+          }}>
+            <div className="pg-launch-bar">
+              <Button type="submit" variant="primary" disabled={!supported}>打开网页弹窗</Button>
             </div>
-            <div className="pg-param">
-              <span className="pg-param__label">窗口尺寸（CSS 像素）</span>
-              <div className="pg-pair">
-                <div className="pg-num">
-                  <TextField value={width} onChange={setWidth} inputMode="numeric"
-                    placeholder="宽" aria-label="弹窗宽度" disabled={!supported} />
-                </div>
-                <span className="pg-pair__x" aria-hidden="true">×</span>
-                <div className="pg-num">
-                  <TextField value={height} onChange={setHeight} inputMode="numeric"
-                    placeholder="高" aria-label="弹窗高度" disabled={!supported} />
+            <div className="pg-launch-options">
+              <div className="pg-param">
+                <span className="pg-param__label">网页地址</span>
+                <TextField
+                  value={url}
+                  onChange={(value) => { setUrl(value); setError(""); }}
+                  placeholder={DEFAULT_WEB_POPUP.url}
+                  aria-label="网页地址"
+                  disabled={!supported}
+                />
+              </div>
+              <div className="pg-param">
+                <span className="pg-param__label">窗口尺寸（CSS 像素）</span>
+                <div className="pg-pair">
+                  <div className="pg-num">
+                    <TextField value={width} onChange={(value) => { setWidth(value); setError(""); }} inputMode="numeric"
+                      placeholder="宽" aria-label="弹窗宽度" disabled={!supported} />
+                  </div>
+                  <span className="pg-pair__x" aria-hidden="true">×</span>
+                  <div className="pg-num">
+                    <TextField value={height} onChange={(value) => { setHeight(value); setError(""); }} inputMode="numeric"
+                      placeholder="高" aria-label="弹窗高度" disabled={!supported} />
+                  </div>
                 </div>
               </div>
+              <button type="button" className="btn btn--plain pg-param__reset" onClick={reset} disabled={!supported}>
+                恢复默认
+              </button>
             </div>
-            <button type="button" className="btn btn--plain pg-param__reset" onClick={reset} disabled={!supported}>
-              恢复默认
-            </button>
-          </div>
-          {!supported ? <Foot>此示例需要 Windows。</Foot> : null}
-          {error ? <Foot><span role="alert">{error}</span></Foot> : null}
+            {!supported ? <Foot>此示例需要 Windows。</Foot> : null}
+            {error ? <Foot><span role="alert">{error}</span></Foot> : null}
+          </form>
         </Card>
       </Group>
       <Group title="参考代码">

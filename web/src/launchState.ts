@@ -25,8 +25,8 @@ export interface LaunchState {
   reset: () => void;
 }
 
-export function useLaunchState(kind: string, theme: LaunchTheme, win11: boolean, keepActiveBackdrop: boolean): LaunchState {
-  const [draft, setDraft] = useState<LaunchDraft>(() => readDraft(kind, theme, win11, keepActiveBackdrop));
+export function useLaunchState(kind: string, theme: LaunchTheme, isWindows: boolean, win11: boolean, keepActiveBackdrop: boolean): LaunchState {
+  const [draft, setDraft] = useState<LaunchDraft>(() => readDraft(kind, theme, isWindows, win11, keepActiveBackdrop));
 
   const latest = useRef(draft);
   const saveTimer = useRef<number | undefined>(undefined);
