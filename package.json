@@ -14,6 +14,7 @@
   },
   "dependencies": {
     "highlight.js": "11.12.0",
+    "jadeview": "file:vendor/jadeview-1.1.0.tgz",
     "motion": "^14.3.0",
     "overlayscrollbars": "^2.17.0",
     "react": "^19.3.1",

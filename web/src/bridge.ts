@@ -1,8 +1,10 @@
+import { jade as hostJade, dialog } from "jadeview";
+
 /**
  * 宿主桥接层（Host-agnostic）。
  *
  * 本前端可搭配任意编程语言的 JadeView 宿主（Python / Rust / Go / C / C# / Node.js 等）。
- * 默认通过 `window.jade.invoke(channel, { action, ...参数 })` 与宿主通信，
+ * 默认通过 `hostJade.invoke(channel, { action, ...参数 })` 与宿主通信，
  * 回包统一为 `{ ok, result, error }`；也可通过 `registerHostTransport()` 注入自定义传输层。
  */
 
@@ -28,6 +30,7 @@ export interface NativeWindow {
   material: string;
   frameless: boolean;
   cornerRadius?: LaunchCorner;
+  borderColor?: string | null;
   style: string;
   topmost: boolean;
   resizable: boolean;
@@ -90,6 +93,7 @@ export interface RuntimeInfo {
   platform: string;
   win11: boolean;
   keepActiveBackdrop: boolean;
+  windowBorderColor?: boolean;
   pointerBits: number;
   snapshot: Snapshot;
   /** 多语言宿主描述信息（由宿主在 `hello` 中返回，缺省时前端回退为通用展示） */
@@ -151,7 +155,6 @@ export interface Jade {
 
 declare global {
   interface Window {
-    jade?: Jade;
     __JADE_PLAYGROUND_CHANNEL__?: string;
   }
 }
@@ -162,10 +165,11 @@ interface Response<T> {
   error?: string;
 }
 
+const sdk: Jade = { invoke: hostJade.invoke, invokeBatch: hostJade.invokeBatch, on: hostJade.on, dialog };
 let customTransport: Jade | null = null;
 
 /**
- * 预留插槽：允许自定义宿主前端适配层替换默认 `window.jade` 传输对象
+ * 预留插槽：允许自定义宿主前端适配层替换默认 SDK 传输对象
  * （例如 WebSocket 远程调试桥、测试替身或自定义通道包装）。
  */
 export function registerHostTransport(transport: Jade | null): void {
@@ -179,13 +183,13 @@ export function getPlaygroundChannel(): string {
 }
 
 export function hasBridge(): boolean {
-  return Boolean(customTransport) || (typeof window !== "undefined" && !!window.jade);
+  return customTransport !== null || hostJade.isAvailable();
 }
 
 export function jade(): Jade {
   if (customTransport) return customTransport;
-  if (!window.jade) throw new Error("请通过 JadeView 宿主程序打开此页面");
-  return window.jade;
+  if (!hostJade.isAvailable()) throw new Error("请通过 JadeView 宿主程序打开此页面");
+  return sdk;
 }
 
 export function hasCapability(runtime: RuntimeInfo | null | undefined, capability: string): boolean {

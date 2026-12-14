@@ -31,7 +31,7 @@ jadeview-next-playground/
 |  - 注册 IPC 通道 (默认 "playground") 并按 action 分发请求           |
 |  - 通过 send_ipc_message 向受信任 WebView 推送事件与状态快照          |
 +---------------------------------+---------------------------------+
-                                  | window.jade.invoke / on
+                                  | jadeview SDK invoke / on
                                   v
 +-------------------------------------------------------------------+
 |  React Frontend (web/)                                            |
@@ -77,7 +77,7 @@ jadeview-next-playground/
 
 ### 3.2 信任校验（推荐实现）
 
-由于 `window.jade.invoke` 会对页面脚本暴露，**宿主的 `playground` IPC 处理器必须做来源鉴权**：
+由于 SDK 的 `invoke` 会对页面脚本暴露，**宿主的 `playground` IPC 处理器必须做来源鉴权**：
 - 仅允许由宿主显式记录的受信任 `sourceId`（主窗口 + 内部 `pane.html` + `example` 窗口的受控 WebView）调用管理类动作。
 - 若页面通过 `webpopup`（`window.open`）等打开第三方网页，第三方 WebView **不得**通过 `playground` 通道操控宿主窗口或读写文件/剪贴板。
 
@@ -192,7 +192,7 @@ jadeview-next-playground/
 
 ---
 
-## 6. 宿主主动推送事件（`window.jade.on`）
+## 6. 宿主主动推送事件（SDK 的 `on`）
 
 宿主可通过 `send_ipc_message` 向页面推送以下内置事件通道：
 
@@ -250,7 +250,7 @@ registerPlaygroundSlots({
 
 ### 7.2 传输层与通道插槽：`web/src/bridge.ts`
 
-- `registerHostTransport(transport: Jade | null)`：可替换默认 `window.jade`（适用于远程 WebSocket 桥接、单测 Mock 或特殊语言胶水层）。
+- `registerHostTransport(transport: Jade | null)`：可替换默认 JadeView SDK 传输（适用于远程 WebSocket 桥接、单测 Mock 或特殊语言胶水层）。
 - `getPlaygroundChannel()`：依次读取 `?channel=`、`window.__JADE_PLAYGROUND_CHANNEL__`，默认 `"playground"`。
 
 ### 7.3 多语言参考代码与语言模块自动注册：`web/src/hosts/`

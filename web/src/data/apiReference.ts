@@ -153,12 +153,12 @@ export const API_REFERENCE: Readonly<Record<string, ApiReference>> = {
     details: "结果包含 mode、reason、native_error_code 等字段，可查看走原生交付还是受控模式以及回退原因。",
   },
   invoke: {
-    signature: "window.jade.invoke(channel, payload) -> Promise",
+    signature: "invoke(channel, payload) -> Promise",
     summary: "调用宿主已注册的 IPC 通道，等待一条响应。",
     details: "channel 对应宿主注册名称，payload 应为可序列化数据。Playground 的 echo 会原样返回 value。",
   },
   invokeBatch: {
-    signature: "window.jade.invokeBatch([{ command, payload }, ...]) -> Promise<Array>",
+    signature: "invokeBatch([{ command, payload }, ...]) -> Promise<Array>",
     summary: "向宿主提交一批 IPC 请求。",
     details: "每项包含目标 command 与 payload。用返回数组中的对应项处理结果。",
   },
@@ -183,17 +183,17 @@ export const API_REFERENCE: Readonly<Record<string, ApiReference>> = {
     details: "等待返回的异步请求完成后，再销毁事件回调引用的宿主对象。",
   },
   showOpenDialog: {
-    signature: "window.jade.dialog.showOpenDialog(options) -> Promise<{ canceled, filePaths }>",
+    signature: "dialog.showOpenDialog(options) -> Promise<{ canceled, filePaths }>",
     summary: "打开系统文件或目录选择器。",
     details: "properties 可选择 openFile、openDirectory 或 multiSelections。用户取消时当前值应保留。",
   },
   showSaveDialog: {
-    signature: "window.jade.dialog.showSaveDialog(options) -> Promise<{ canceled, filePath }>",
+    signature: "dialog.showSaveDialog(options) -> Promise<{ canceled, filePath }>",
     summary: "让用户选择保存位置和文件名。",
     details: "defaultPath 可指定初始路径或文件名。宿主拿到有效路径后再负责写文件。",
   },
   showMessageBox: {
-    signature: "window.jade.dialog.showMessageBox(options) -> Promise<{ response }>",
+    signature: "dialog.showMessageBox(options) -> Promise<{ response }>",
     summary: "显示系统消息框，并获得用户点击的按钮。",
     details: "buttons 按显示顺序传入，response 为按钮下标。",
   },

@@ -5,7 +5,7 @@ import "overlayscrollbars/styles/overlayscrollbars.css";
 import "./style.css";
 import "./playground.css";
 import App from "./App";
-import { startThemeSync } from "./lib/theme";
+import { startSkinSync } from "./lib/theme";
 import { usePrefs } from "./lib/prefs";
 import { initHostLanguageModules } from "./hosts";
 
@@ -16,8 +16,7 @@ if (!host) {
   throw new Error("缺少挂载点 #root");
 }
 
-// 主题先落到 <html data-theme> 再渲染；「跟随系统」由 lib/theme 持续订阅。
-startThemeSync();
+startSkinSync();
 
 /**
  * 不开 StrictMode：示例里的 effect 会真的去创建视图、订阅事件，开发环境跑两遍

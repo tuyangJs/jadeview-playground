@@ -148,6 +148,12 @@ func (h *host) start(ctx context.Context) error {
 		}
 	}
 	h.mu.Lock()
+	if stored, ok := jade.YAMLGet("playground.yaml", "appearance.theme"); ok {
+		var theme string
+		if json.Unmarshal([]byte(stored), &theme) == nil && validTheme(theme) {
+			h.theme = theme
+		}
+	}
 	o := jade.DefaultWindowOptions()
 	o.Title, o.Width, o.Height = title, 1380, 880
 	o.MinWidth, o.MinHeight = 1000, 640
@@ -156,8 +162,11 @@ func (h *host) start(ctx context.Context) error {
 	o.HideWindow = h.cfg.hidden
 	o.Theme = h.theme
 	o.BackgroundColor = "#202020ff"
+	if o.Theme == "Light" {
+		o.BackgroundColor = "#f3f3f3ff"
+	}
 	s := h.settings(false)
-	id := jade.CreateWindow(h.page("index.html", url.Values{}), 0, &o, &s)
+	id := jade.CreateWindow(h.page("index.html", url.Values{"theme": {strings.ToLower(o.Theme)}}), 0, &o, &s)
 	h.main = id
 	view := jade.DefaultWebView(id)
 	if id == 0 || view == 0 {

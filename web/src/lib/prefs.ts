@@ -18,8 +18,6 @@ import { normalizeCapsuleDock, type CapsuleDock } from "./capsuleDock";
 /** 需要绑定快捷键的动作。 */
 export type HotkeyAction = "applySet" | "add" | "bonus" | "lock" | "free";
 
-/** 主题：跟随系统 / 固定深色 / 固定浅色。 */
-export type ThemePref = "system" | "dark" | "light";
 /**
  * 界面风格（皮肤）。
  *
@@ -34,7 +32,6 @@ export interface Prefs {
   sounds: Record<SoundName, boolean>;
   /** 动作 → 按键的 `KeyboardEvent.code`（用 code 而不是 key：小键盘数字不受输入法/布局影响） */
   hotkeys: Record<HotkeyAction, string>;
-  theme: ThemePref;
   /** 界面风格；与明暗主题正交，见 `SkinPref` */
   skin: SkinPref;
   reduceMotion: boolean;
@@ -102,7 +99,6 @@ export const DEFAULT_PREFS: Prefs = {
     lock: "NumpadDecimal",
     free: "NumpadDivide",
   },
-  theme: "system",
   skin: "classic",
   reduceMotion: false,
   colorWeakMode: false,
@@ -151,8 +147,6 @@ function writeStored(prefs: Prefs): void {
  */
 function normalize(stored: Partial<Prefs>): Prefs {
   const rawVolume = typeof stored.volume === "number" ? stored.volume : DEFAULT_PREFS.volume;
-  const theme: ThemePref =
-    stored.theme === "dark" || stored.theme === "light" ? stored.theme : DEFAULT_PREFS.theme;
   const hotkeys = { ...DEFAULT_PREFS.hotkeys, ...(stored.hotkeys ?? {}) };
   // 迁移：四把键**整套**还停在 0.5.x 数字默认键的（= 从没录过快捷键）→ 升级成符号键，
   // 否则升级了程序的人还留着和游戏冲突的数字键。只要录过其中一个，整组都不碰。
@@ -174,7 +168,6 @@ function normalize(stored: Partial<Prefs>): Prefs {
   return {
     sounds: { ...DEFAULT_PREFS.sounds, ...(stored.sounds ?? {}) },
     hotkeys,
-    theme,
     // 只认这两个值；老配置里没这个字段时回落默认外观
     skin: stored.skin === "clay" ? "clay" : "classic",
     reduceMotion: stored.reduceMotion === true,
@@ -235,10 +228,6 @@ export function setSoundEnabled(name: SoundName, on: boolean): void {
 
 export function setHotkey(action: HotkeyAction, code: string): void {
   commit({ ...current, hotkeys: { ...current.hotkeys, [action]: code } });
-}
-
-export function setTheme(theme: ThemePref): void {
-  commit({ ...current, theme });
 }
 
 /** 切换界面风格；真正落到 DOM 上由 `theme.ts` 的订阅负责（和 data-theme 一起同步）。 */

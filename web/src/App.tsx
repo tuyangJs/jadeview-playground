@@ -17,7 +17,7 @@ import { GroupIcons, IconAbout, IconOverview } from "./components/NavIcons";
 import { Nav, type NavItem } from "./components/Nav";
 import { Empty } from "./components/primitives";
 import { EXAMPLES, NAV_GROUPS } from "./data/catalog";
-import { setSidebarCollapsed, setTheme, usePrefs, type ThemePref } from "./lib/prefs";
+import { setSidebarCollapsed, usePrefs } from "./lib/prefs";
 import { LAYOUT, SLIDE } from "./lib/motion";
 import { useHostWindowTheme } from "./lib/theme";
 import { Detail } from "./pages/Detail";
@@ -100,6 +100,7 @@ function MainWindow({ material }: { material: boolean }) {
   const location = useLocation();
   const navigate = useNavigate();
   const { sidebarCollapsed, reduceMotion } = usePrefs();
+  const windowTheme = useHostWindowTheme(runtime?.windowId, snapshot?.theme);
   const systemReduceMotion = useReducedMotion();
   const reducedMotion = reduceMotion || Boolean(systemReduceMotion);
   const narrowSidebar = useSyncExternalStore(subscribeNarrowSidebar, readNarrowSidebar);
@@ -177,23 +178,14 @@ function MainWindow({ material }: { material: boolean }) {
   };
 
   useEffect(() => {
-    if (!runtime) return;
+    if (!runtime || material) return;
     const root = document.documentElement;
     let active = true;
     let queued = "";
-    let queuedTheme = "";
     let updates: Promise<unknown> = Promise.resolve();
     const sync = () => {
       // CSS is the source of truth for the color exposed during window resizing.
-      const theme = root.dataset.theme === "dark" ? "Dark" : "Light";
-      if (queuedTheme !== theme) {
-        queuedTheme = theme;
-        updates = updates
-          .then(() => active ? api.windowStyle(runtime.windowId, "theme", { value: theme }) : undefined)
-          .then(() => active ? refresh() : undefined)
-          .catch((error: unknown) => console.error("无法同步标题栏主题", error));
-      }
-      const color = material ? "" : getComputedStyle(root).getPropertyValue("--window").trim();
+      const color = getComputedStyle(root).getPropertyValue("--window").trim();
       if (color && color !== queued) {
         queued = color;
         updates = updates.then(() => active ? api.frontendBackground(color) : undefined)
@@ -210,7 +202,7 @@ function MainWindow({ material }: { material: boolean }) {
       observer.disconnect();
       hot?.off("vite:afterUpdate", sync);
     };
-  }, [material, runtime, refresh]);
+  }, [material, runtime]);
 
   const body = (() => {
     if (error) {
@@ -334,7 +326,15 @@ function MainWindow({ material }: { material: boolean }) {
               collapsed={effectiveCollapsed}
               header={runtime && slots.sidebarHeader ? slots.sidebarHeader({ runtime, collapsed: effectiveCollapsed }) : undefined}
               footerTop={runtime && slots.sidebarFooterBeforeTheme ? slots.sidebarFooterBeforeTheme({ runtime, collapsed: effectiveCollapsed }) : undefined}
-              footer={<ThemeButton compact={effectiveCollapsed} reducedMotion={reducedMotion} />}
+              footer={<ThemeButton compact={effectiveCollapsed} reducedMotion={reducedMotion}
+                theme={windowTheme} onChange={runtime ? async (value) => {
+                  try {
+                    await api.windowStyle(runtime.windowId, "theme", { value });
+                    await refresh();
+                  } catch (error) {
+                    toast(error instanceof Error ? error.message : String(error), "error");
+                  }
+                } : undefined} />}
             />
           </div>
         </motion.aside>
@@ -479,7 +479,10 @@ function ExampleWindow({ kind }: { kind: string }) {
   const style = window?.style ?? (kind === "overlay" ? "BarOverlay"
     : kind === "hidden" || kind === "frameless" ? "hidden" : "default");
   const needsBar = style === "hidden";
-  const overlay = style === "BarOverlay";
+  const overlay = style === "BarOverlay" || style === "BarOverlay_Rounded";
+  const rounded = style === "BarOverlay_Rounded"
+    && (window?.cornerRadius === "large" || window?.cornerRadius === "extraLarge");
+  const spacerHeight = kind === "corners" ? window?.titlebarHeight || (rounded ? 40 : 32) : undefined;
 
   return (
     <div className={needsBar ? "app pg-app pg-app--single pg-app--frameless" : "app pg-app pg-app--single"}>
@@ -491,6 +494,7 @@ function ExampleWindow({ kind }: { kind: string }) {
                 <WindowChrome
                   title={meta ? `${meta.title} · JadeView` : "JadeView"}
                   variant={needsBar ? "bar" : "spacer"}
+                  spacerHeight={spacerHeight}
                   windowId={window?.id}
                 />
                 <div className="pg-window__body">{content}</div>
@@ -506,14 +510,19 @@ function ExampleWindow({ kind }: { kind: string }) {
   );
 }
 
-const THEME_TABS: ReadonlyArray<{ value: ThemePref; label: string }> = [
-  { value: "system", label: "跟随系统" },
-  { value: "dark", label: "深色" },
-  { value: "light", label: "浅色" },
-];
+const THEME_TABS = [
+  { value: "System", label: "跟随系统" },
+  { value: "Dark", label: "深色" },
+  { value: "Light", label: "浅色" },
+] as const;
+type WindowTheme = typeof THEME_TABS[number]["value"];
 
-function ThemeButton({ compact, reducedMotion }: { compact: boolean; reducedMotion: boolean }) {
-  const { theme } = usePrefs();
+function ThemeButton({ compact, reducedMotion, theme, onChange }: {
+  compact: boolean;
+  reducedMotion: boolean;
+  theme: string;
+  onChange?: (value: WindowTheme) => Promise<void>;
+}) {
   const transition = reducedMotion ? { duration: 0 } : SLIDE;
 
   return (
@@ -535,8 +544,9 @@ function ThemeButton({ compact, reducedMotion }: { compact: boolean; reducedMoti
             aria-label={item.label}
             title={item.label}
             data-selected={selected || undefined}
+            disabled={!onChange}
             onClick={() => {
-              if (!selected) setTheme(item.value);
+              if (!selected) void onChange?.(item.value);
             }}
           >
             {selected ? (
@@ -558,16 +568,16 @@ function ThemeButton({ compact, reducedMotion }: { compact: boolean; reducedMoti
   );
 }
 
-function ThemeTabIcon({ value }: { value: ThemePref }) {
+function ThemeTabIcon({ value }: { value: WindowTheme }) {
   return (
     <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.45"
       strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      {value === "system" ? (
+      {value === "System" ? (
         <>
           <rect x="2" y="2.6" width="12" height="8.8" rx="1.6" />
           <path d="M5.5 13.6h5M8 11.4v2.2" />
         </>
-      ) : value === "dark" ? (
+      ) : value === "Dark" ? (
         <path d="M13.2 10.2A5.6 5.6 0 0 1 5.8 2.8a5.6 5.6 0 1 0 7.4 7.4Z" />
       ) : (
         <>

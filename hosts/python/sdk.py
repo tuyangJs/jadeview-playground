@@ -9,7 +9,7 @@ import ctypes as C
 import os
 import time
 
-ABI_VERSION = 0x00030003
+ABI_VERSION = 0x00030004
 
 class _AbiInfo(C.Structure):
     _fields_=[(name,C.c_uint32) for name in ("abi_version","pointer_bits","window_options_size","webview_settings_size")]
@@ -38,7 +38,7 @@ class ResourceCapabilities(C.Structure):
 class WebViewSettings(C.Structure):
     _fields_=[("struct_size",C.c_uint32),("abi_version",C.c_uint32),("autoplay",C.c_int32),("background_throttling",C.c_int32),("allow_right_click",C.c_int32),
         ("user_agent",C.c_char_p),("preload_js",C.c_char_p),("allow_fullscreen",C.c_int32),
-        ("postmessage_allowed_origins",C.c_char_p),("cors_allowed_origins",C.c_char_p),("password_autofill",C.c_int32),
+        ("ipc_allowed_origins",C.c_char_p),("password_autofill",C.c_int32),
         ("form_autofill",C.c_int32),("incognito",C.c_int32),("disable_clipboard",C.c_int32),
         ("proxy_url",C.c_char_p),("focused",C.c_int32),("profile_name",C.c_char_p),
         ("devtools",C.c_int32),("zoom_factor",C.c_double),("background_color",C.c_char_p)]
@@ -249,6 +249,7 @@ class Runtime:
             fn=getattr(self.lib,name);fn.argtypes=args;fn.restype=result
         items = C.POINTER(_MenuItem)
         menu_signatures = {
+            "set_window_border_color": ([u32, C.c_char_p], C.c_int32),
             "jade_menu_popup": ([u32, items, u32, C.POINTER(_MenuPosition)], C.c_int32),
             "jade_set_application_menu": ([items, u32], C.c_int32),
             "jade_window_set_menu": ([u32, items, u32], C.c_int32),

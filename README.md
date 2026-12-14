@@ -2,13 +2,15 @@
 
 ## 1. 初始化
 
-准备 Node.js 22+ 与目标语言运行时（当前内置参考宿主为 Python 3.11+）。Windows 将 `JadeView.dll` 放入 `runtime/`，Linux 将 `libJadeView.so` 放入 `runtime/`。
+准备 Node.js 22+ 与目标语言运行时（当前内置参考宿主为 Python 3.11+）。Windows 将 JadeView 3.3 的 `JadeView.dll` 放入 `runtime/`，Linux 将相应的 `libJadeView.so` 放入 `runtime/`。
 
 在仓库根目录安装前端依赖：
 
 ```sh
 npm ci
 ```
+
+前端从 `jadeview` npm SDK 导入 IPC API。当前依赖使用仓库中随附的 npm 包，`npm ci` 可以直接安装。
 
 ## 2. 启动 Python 参考宿主调试
 

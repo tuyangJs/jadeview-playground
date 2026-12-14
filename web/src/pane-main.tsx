@@ -5,15 +5,16 @@ import "overlayscrollbars/styles/overlayscrollbars.css";
 import "./style.css";
 import "./playground.css";
 import { Pane } from "./pages/Pane";
-import { startThemeSync } from "./lib/theme";
+import { startSkinSync, useHostWindowTheme } from "./lib/theme";
 import { getPrefs, usePrefs } from "./lib/prefs";
 
 const host = document.getElementById("root");
 if (!host) throw new Error("缺少挂载点 #root");
 
-startThemeSync();
+startSkinSync();
 
 function PaneSurface() {
+  useHostWindowTheme(undefined, undefined);
   const { reduceMotion } = usePrefs();
   const systemReduceMotion = useReducedMotion();
   return (

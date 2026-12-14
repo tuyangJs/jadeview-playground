@@ -97,7 +97,7 @@ class IndependentWindowTests(unittest.TestCase):
         self.app.trusted = {101, 201, 301, 401, 202}
         self.app.native = SimpleNamespace(
             accepted=lambda name, *args: calls.append((name, args)) or 1,
-            lib=SimpleNamespace(get_webview_parent_window_id=lambda _id: 1),
+            lib=SimpleNamespace(get_webview_parent_window_id=lambda _id: 1, yaml_set=Mock(return_value=1)),
         )
         self.app.authorize = lambda _source, _action: None
         self.app.dispatch(101, {"action": "window.style", "id": 1, "operation": "theme", "value": "Light"})
@@ -110,7 +110,8 @@ class IndependentWindowTests(unittest.TestCase):
         self.assertTrue(any(name == "set_window_background_color" and args[0] == 2 and args[1] == b"#f3f3f3ff" for name, args in calls))
         self.assertTrue(any(name == "set_titlebar_style" and args[0] == 3 for name, args in calls))
         ipc_targets = {args[0] for name, args in calls if name == "send_ipc_message" and args[1] == b"playground.theme"}
-        self.assertEqual(ipc_targets, {201, 202, 301})
+        self.assertEqual(ipc_targets, {101, 201, 202, 301})
+        self.app.native.lib.yaml_set.assert_called_once_with(b"playground.yaml", b"appearance.theme", b'"Light"')
 
     def test_example_window_theme_override_detaches_from_main(self):
         calls = []

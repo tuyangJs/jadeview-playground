@@ -7,6 +7,7 @@ import javascript from "highlight.js/lib/languages/javascript";
 import python from "highlight.js/lib/languages/python";
 import rust from "highlight.js/lib/languages/rust";
 import typescript from "highlight.js/lib/languages/typescript";
+import xml from "highlight.js/lib/languages/xml";
 import { useDeferredValue, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
@@ -23,6 +24,7 @@ hljs.registerLanguage("javascript", javascript);
 hljs.registerLanguage("python", python);
 hljs.registerLanguage("rust", rust);
 hljs.registerLanguage("typescript", typescript);
+hljs.registerLanguage("xml", xml);
 
 function hljsLanguageKey(language: string): string | null {
   const normalized = language.trim().toLowerCase();
@@ -38,6 +40,9 @@ function hljsLanguageKey(language: string): string | null {
     python: "python",
     javascript: "javascript",
     typescript: "typescript",
+    html: "xml",
+    react: "javascript",
+    vue: "xml",
   };
   const key = alias[normalized] ?? normalized;
   return hljs.getLanguage(key) ? key : null;

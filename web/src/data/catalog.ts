@@ -1,4 +1,5 @@
 import type { SampleField } from "../launch";
+import { MENU_SNIPPETS } from "./menuSnippets";
 import { webPopupSource } from "./webPopup";
 
 export type CodeLanguage =
@@ -7,6 +8,9 @@ export type CodeLanguage =
   | "Go"
   | "Rust"
   | "Python"
+  | "HTML"
+  | "React"
+  | "Vue"
   | "JavaScript"
   | "TypeScript"
   | "C#";
@@ -96,7 +100,7 @@ export const EXAMPLES: Record<string, ExampleMeta> = {
     summary: "选择建窗时的圆角挡位，查看不同标题栏、主题与背景材料下的外观。",
     points: ["小、中号按逻辑像素，大、加大号按 pt", "开启无边框时沿用无边框窗口外观"],
     language: "C",
-    api: "// 先初始化窗口选项，再填写窗口扩展功能。\nWebViewWindowOptions options;\nif (window_options_default(&options, sizeof options) != JADE_OK) return;\n\nJadeWindowFeatures features = {0};\nfeatures.struct_size = sizeof features;\nfeatures.abi_version = JADE_ABI_VERSION;\n// 3 对应大圆角：12 pt，在 96 DPI 下约 16 个逻辑像素。\nfeatures.corner_radius = 3;\nuint32_t window_id = create_webview_window(url, 0, &options, NULL, &features);",
+    api: "// 先初始化窗口选项，再填写窗口扩展功能。\nWebViewWindowOptions options;\nif (window_options_default(&options, sizeof options) != JADE_OK) return;\n\nJadeWindowFeatures features = {0};\nfeatures.struct_size = sizeof features;\nfeatures.abi_version = JADE_ABI_VERSION;\n// 3 对应大圆角：12 pt，在 96 DPI 下约 16 个逻辑像素。\nfeatures.corner_radius = 3;\nuint32_t window_id = create_webview_window(url, 0, &options, NULL, &features);\n\n// 窗口就绪后设置自绘边框的颜色；传 NULL 或空字符串恢复默认。\nset_window_border_color(window_id, \"#4C8DFF80\");",
   },
   theme: {
     kind: "theme", title: "主题与背景材料", group: "窗口与标题栏", icon: "theme",
@@ -162,7 +166,7 @@ export const EXAMPLES: Record<string, ExampleMeta> = {
       "消息可广播到所有本地视图，或发送给指定 ID",
     ],
     language: "JavaScript",
-    api: "// 在 JadeView 的 WebView 中执行。playground 通道由当前宿主注册。\nconst reply = await window.jade.invoke(\"playground\", {\n  action: \"echo\",\n  value: \"你好，JadeView\",\n});\nconsole.log(reply);\n\n// 一次提交两个请求。每项分别指定宿主通道和参数。\nconst replies = await window.jade.invokeBatch([\n  { command: \"playground\", payload: { action: \"echo\", value: 1 } },\n  { command: \"playground\", payload: { action: \"echo\", value: 2 } },\n]);\nconsole.log(replies);",
+    api: "import { invoke, invokeBatch } from \"jadeview\";\n\n// 在 JadeView 的 WebView 中执行。playground 通道由当前宿主注册。\nconst reply = await invoke(\"playground\", {\n  action: \"echo\",\n  value: \"你好，JadeView\",\n});\nconsole.log(reply);\n\n// 一次提交两个请求。每项分别指定宿主通道和参数。\nconst replies = await invokeBatch([\n  { command: \"playground\", payload: { action: \"echo\", value: 1 } },\n  { command: \"playground\", payload: { action: \"echo\", value: 2 } },\n]);\nconsole.log(replies);",
   },
   events: {
     kind: "events", title: "事件查看器", group: "通讯与事件", icon: "events",
@@ -184,7 +188,7 @@ export const EXAMPLES: Record<string, ExampleMeta> = {
       "返回值直接以 JSON 显示，便于核对字段",
     ],
     language: "JavaScript",
-    api: "// openFile 选择文件，multiSelections 允许一次选择多个。\nconst opened = await window.jade.dialog.showOpenDialog({\n  properties: [\"openFile\", \"multiSelections\"],\n});\nif (!opened.canceled) console.log(opened.filePaths);\n\n// 保存对话框返回路径。真正写入文件由宿主负责。\nconst saved = await window.jade.dialog.showSaveDialog({ defaultPath: \"example.txt\" });\nif (!saved.canceled) console.log(saved.filePath);\n\n// response 是按钮的下标。\nconst answer = await window.jade.dialog.showMessageBox({\n  type: \"info\", message: \"确认继续？\", buttons: [\"确定\", \"取消\"],\n});\nconsole.log(answer.response);",
+    api: "import { dialog } from \"jadeview\";\n\n// openFile 选择文件，multiSelections 允许一次选择多个。\nconst opened = await dialog.showOpenDialog({\n  properties: [\"openFile\", \"multiSelections\"],\n});\nif (!opened.canceled) console.log(opened.filePaths);\n\n// 保存对话框返回路径。真正写入文件由宿主负责。\nconst saved = await dialog.showSaveDialog({ defaultPath: \"example.txt\" });\nif (!saved.canceled) console.log(saved.filePath);\n\n// response 是按钮的下标。\nconst answer = await dialog.showMessageBox({\n  type: \"info\", message: \"确认继续？\", buttons: [\"确定\", \"取消\"],\n});\nconsole.log(answer.response);",
   },
   tray: {
     kind: "tray", title: "通知与托盘", group: "系统集成", icon: "tray",
@@ -245,54 +249,15 @@ export const EXAMPLES: Record<string, ExampleMeta> = {
     kind: "menubar", title: "原生菜单栏", group: "菜单", icon: "menubar",
     summary: "打开窗口体验默认菜单栏，或安装自定义菜单查看点击事件。",
     points: ["默认菜单包括编辑、视图、窗口和帮助", "自定义项派发 menu-command"],
-    language: "Python",
-    api: `from jadeview_next import Menu
-
-# runtime 和 window 已由 Playground 宿主初始化。
-checked = True
-
-def update_menu():
-    # 菜单栏顶层必须是子菜单。菜单项 ID 会出现在点击回调里。
-    menu = Menu.build_from_template(runtime, [
-        {"label": "示例", "submenu": [
-            {"id": "sample.hello", "label": "发送事件"},
-            {"type": "separator"},
-            {"id": "sample.checked", "label": "复选示例",
-             "type": "checkbox", "checked": checked},
-        ]},
-    ])
-    window.set_menu(menu)
-
-def on_window_event(event):
-    global checked
-    if event["name"] == "menu-command" and event["data"]["item_id"] == "sample.checked":
-        # 应用保存勾选状态，并用新模板更新菜单栏。
-        checked = not checked
-        update_menu()
-
-# 宿主初始化完成后，订阅此窗口的事件并设置初始菜单。
-runtime.subscribe("window", window.id, on_window_event)
-update_menu()`,
+    language: "HTML",
+    api: MENU_SNIPPETS.menubar.HTML,
   },
   contextmenu: {
     kind: "contextmenu", title: "网页右键菜单", group: "菜单", icon: "menubar",
     summary: "右键试用图片和字体图标、复制等内置动作，以及带点击事件的自定义菜单项。",
     points: ["模板按 WebView 设置", "自定义项派发 context-menu-click"],
-    language: "Python",
-    api: `# 给当前 WebView 设置菜单。字体路径应指向包含 U+2605 的字体。
-webview.set_context_menu([
-    {"id": "context.image", "label": "PNG 图标", "icon_path": "assets/playground.png"},
-    {"id": "context.glyph", "label": "字体图标",
-     "icon_path": font_path, "icon_codepoint": 0x2605},
-    {"kind": "separator"},
-    # 内置角色仍由 JadeView 执行，会按当前页面内容判断能否使用。
-    {"role": "copy"},
-    {"role": "selectAll"},
-    # 自定义项由宿主接收 context-menu-click，再按 item_id 处理。
-    {"id": "context.action", "label": "发送自定义事件"},
-])
-
-# 需要恢复系统生成的菜单时调用 webview.clear_context_menu()。`,
+    language: "HTML",
+    api: MENU_SNIPPETS.contextmenu.HTML,
   },
   custommenu: {
     kind: "custommenu", title: "自定义菜单", group: "菜单", icon: "menubar",
@@ -302,25 +267,9 @@ webview.set_context_menu([
       "单选与多选状态由宿主保存，再次打开会回显",
       "危险项通过 danger 标记，文字与图标使用危险色",
     ],
-    language: "Python",
+    language: "HTML",
     inline: true,
-    api: `from jadeview_next import Menu
-
-# 直接弹在调用窗口上，position 传 None 使用鼠标位置。
-menu = Menu.build_from_template(runtime, [
-    {"id": "popup.new", "label": "新建文件", "accelerator": "Ctrl+N"},
-    {"id": "popup.open", "label": "打开…", "accelerator": "Ctrl+O"},
-    {"label": "最近打开", "submenu": [
-        {"id": "popup.recent.design", "label": "设计稿.japk"},
-        {"id": "popup.recent.notes", "label": "说明文档.md"},
-    ]},
-    {"type": "separator"},
-    {"id": "popup.wrap", "label": "自动换行", "type": "checkbox", "checked": True},
-    {"id": "popup.disabled", "label": "不可用示例", "enabled": False},
-    # danger 让菜单项以危险色显示，适合删除、断开一类不可逆操作。
-    {"id": "popup.danger", "label": "删除全部文件", "danger": True},
-])
-menu.popup(Window(runtime, window_id))`,
+    api: MENU_SNIPPETS.custommenu.HTML,
   },
   splash: {
     kind: "splash", title: "窗口启动画面", group: "窗口与标题栏", icon: "flags",

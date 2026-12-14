@@ -17,7 +17,7 @@ import type { Launcher } from "../useExamples";
 type SplashLogoMode = "default" | "custom" | "hidden";
 
 export function WindowSample({
-  kind, source, sourceLanguage, customSnippets, points = [], fields, defaultTitle, isWindows, win11, keepActiveBackdrop, theme, window, launcher, supported, host, unsupportedReason,
+  kind, source, sourceLanguage, customSnippets, points = [], fields, defaultTitle, isWindows, win11, keepActiveBackdrop, theme, window, launcher, supported, host, unsupportedReason, windowBorderColor,
 }: {
   kind: string;
   source: string;
@@ -28,6 +28,7 @@ export function WindowSample({
   defaultTitle: string;
   isWindows: boolean;
   win11: boolean;
+  windowBorderColor?: boolean;
   keepActiveBackdrop: boolean;
   theme: LaunchTheme;
   window: NativeWindow | null;
@@ -38,6 +39,9 @@ export function WindowSample({
 }) {
   const { draft, options, update, reset } = useLaunchState(kind, theme, isWindows, win11, keepActiveBackdrop);
   const showTitlebarStyle = kind === "dwm" && isWindows;
+  const [borderColor, setBorderColor] = useState<string | null>(null);
+  const showBorderColor = kind === "corners";
+  const canSetBorderColor = !!windowBorderColor && !draft.frameless && (win11 || draft.cornerRadius !== "default");
   const logoInput = useRef<HTMLInputElement>(null);
   const [logoBusy, setLogoBusy] = useState(false);
   const [logoError, setLogoError] = useState("");
@@ -85,8 +89,9 @@ export function WindowSample({
   };
 
   const run = () => {
-    if (window) launcher.reopen(kind, window.id, options);
-    else launcher.open(kind, options);
+    const launchOptions = canSetBorderColor && showBorderColor && borderColor ? { ...options, borderColor } : options;
+    if (window) launcher.reopen(kind, window.id, launchOptions);
+    else launcher.open(kind, launchOptions);
   };
 
   const effectiveTheme = options.theme ?? theme;
@@ -347,7 +352,17 @@ export function WindowSample({
           {fields.length ? (
             <div className="pg-launch-options">
               {fields.map((field) => params[field])}
-              <button type="button" className="btn btn--plain pg-param__reset" disabled={logoBusy} onClick={() => { setLogoError(""); reset(); }}>恢复默认</button>
+              {showBorderColor && (
+                <div className="pg-param">
+                  <span className="pg-param__label">窗口边框颜色 · RGBA</span>
+                  <ColorPicker label="窗口边框颜色" value={borderColor ?? "#4C8DFF80"}
+                    isDefault={borderColor === null} disabled={!canSetBorderColor}
+                    onChange={setBorderColor} onReset={() => setBorderColor(null)} />
+                  <p className="pg-param__note">{!windowBorderColor ? "需要支持边框颜色的 Windows 宿主" :
+                    draft.frameless ? "无边框时不可用" : !canSetBorderColor ? "请选择自绘圆角" : "#RRGGBBAA；不透明度最低约 10%"}</p>
+                </div>
+              )}
+              <button type="button" className="btn btn--plain pg-param__reset" disabled={logoBusy} onClick={() => { setLogoError(""); setBorderColor(null); reset(); }}>恢复默认</button>
             </div>
           ) : null}
         </Card>

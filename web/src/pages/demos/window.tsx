@@ -4,7 +4,7 @@ import { api } from "../../bridge";
 import { ColorPicker } from "../../components/ColorPicker";
 import { Button, Select, Switch } from "../../components/controls";
 import { TitlebarStyleFields } from "../../components/TitlebarStyleFields";
-import { CORNER_OPTIONS, materialOptions } from "../../launch";
+import { CORNER_OPTIONS, materialOptions, STYLE_OPTIONS, type LaunchStyle } from "../../launch";
 import { parseTitlebarHeight, type TitlebarColors } from "../../lib/titlebarStyle";
 import { Badge, Card, Code, Foot, Group, Hint, Readout, Row } from "../../components/primitives";
 import type { DemoProps } from "./types";
@@ -319,16 +319,102 @@ export function FramelessDemo({ window }: DemoProps) {
   );
 }
 
-/** 主题与背景材料。 */
-export function CornersDemo({ window, refresh, toast }: DemoProps) {
-  const current = CORNER_OPTIONS.find((item) => item.value === window.cornerRadius)?.label ?? "系统默认";
+function WindowBorderColor({ runtime, window, refresh, toast }: DemoProps) {
+  const [color, setColor] = useState(window.borderColor ?? "#4C8DFF80");
+  const [busy, setBusy] = useState(false);
+
+  if (!runtime.windowBorderColor || window.frameless) return null;
+
+  const apply = async (value: string | null) => {
+    setBusy(true);
+    try {
+      await api.windowStyle(window.id, "border-color", { value });
+      await refresh();
+    } catch (error) {
+      toast(error instanceof Error ? error.message : String(error), "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
+    <Group title="窗口边框颜色">
+      <Card>
+        <Row label="描边颜色" hint="1 DIP；支持 RGBA（#RRGGBBAA），不透明度最低约 10%">
+          <ColorPicker label="窗口边框颜色" value={color} onChange={setColor} disabled={busy} />
+        </Row>
+        <Foot>
+          <Button variant="primary" disabled={busy} onClick={() => void apply(color)}>应用边框颜色</Button>
+          <Button disabled={busy || !window.borderColor} onClick={() => void apply(null)}>恢复默认边框</Button>
+          <span className="row__spacer" />
+          <Readout>{window.borderColor ?? "默认"}</Readout>
+        </Foot>
+      </Card>
+    </Group>
+  );
+}
+
+/** 窗口圆角、标题栏和边框。 */
+export function CornersDemo(props: DemoProps) {
+  const { window, refresh, toast } = props;
+  const current = CORNER_OPTIONS.find((item) => item.value === window.cornerRadius)?.label ?? "系统默认";
+  const [busy, setBusy] = useState(false);
+  const [height, setHeight] = useState(() => String(window.titlebarHeight || ""));
+  const heightDip = parseTitlebarHeight(height);
+  const canSetHeight = !window.frameless && window.style !== "hidden";
+
+  const changeHeight = async (value: number) => {
+    setBusy(true);
+    try {
+      await api.windowStyle(window.id, "titlebar-style", { height: value, colors: window.titlebarColors ?? {} });
+      await refresh();
+      setHeight(value ? String(value) : "");
+    } catch (error) {
+      toast(error instanceof Error ? error.message : String(error), "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+  const changeStyle = async (style: LaunchStyle) => {
+    setBusy(true);
+    try {
+      await api.windowStyle(window.id, "frame", { style });
+      await refresh();
+    } catch (error) {
+      toast(error instanceof Error ? error.message : String(error), "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <>
     <Group>
       <Card>
         <Row label="当前窗框"><Readout>{window.frameless ? "无边框" : current}</Readout></Row>
+        <Row label="标题栏样式">
+          <Select label="标题栏样式" value={window.style as LaunchStyle}
+            options={STYLE_OPTIONS} disabled={busy || window.frameless}
+            onChange={(style) => void changeStyle(style)} />
+        </Row>
+        <Row label="标题栏高度" hint={!canSetHeight ? "当前标题栏已隐藏" :
+          window.style === "BarOverlay_Rounded" ? "20–100 DIP；低于 40 DIP 时回退为普通布局" : "20–100 DIP"}>
+          <form style={{ display: "flex", alignItems: "center", gap: 8 }} onSubmit={(event) => {
+            event.preventDefault();
+            if (!busy && canSetHeight && heightDip !== null) void changeHeight(heightDip);
+          }}>
+            <input aria-label="标题栏高度" type="number" min={0} max={100} step={1}
+              placeholder="默认" value={height} style={{ width: 80 }} disabled={busy || !canSetHeight}
+              onChange={(event) => setHeight(event.target.value)} />
+            <Button type="submit" disabled={busy || !canSetHeight || heightDip === null}>应用</Button>
+            <Button disabled={busy || !canSetHeight || (!height && !window.titlebarHeight)}
+              onClick={() => void changeHeight(0)}>恢复默认</Button>
+          </form>
+        </Row>
         <ResizableBorderRow window={window} refresh={refresh} toast={toast} />
       </Card>
     </Group>
+    <WindowBorderColor {...props} />
+    </>
   );
 }
 

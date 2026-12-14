@@ -3,7 +3,7 @@ import { parseTitlebarHeight, readTitlebarColors, type TitlebarColors, type Titl
 type SystemMaterial = "mica" | "micaAlt" | "jademica" | "acrylic";
 export type Material = "default" | SystemMaterial | `${SystemMaterial}_keepActive`;
 export type LaunchTheme = "System" | "Dark" | "Light";
-export type LaunchStyle = "default" | "BarOverlay" | "hidden";
+export type LaunchStyle = "default" | "BarOverlay" | "BarOverlay_Rounded" | "hidden";
 export type LaunchCorner = "default" | "small" | "medium" | "large" | "extraLarge";
 
 export const CORNER_OPTIONS: ReadonlyArray<{ value: LaunchCorner; label: string }> = [
@@ -46,6 +46,7 @@ export const THEME_OPTIONS: ReadonlyArray<{ value: LaunchTheme; label: string }>
 export const STYLE_OPTIONS: ReadonlyArray<{ value: LaunchStyle; label: string }> = [
   { value: "default", label: "系统标题栏" },
   { value: "BarOverlay", label: "覆盖层" },
+  { value: "BarOverlay_Rounded", label: "圆角覆盖层" },
   { value: "hidden", label: "隐藏" },
 ];
 
@@ -103,6 +104,7 @@ export interface LaunchOptions {
   style: LaunchStyle;
   cornerRadius?: LaunchCorner;
   titlebarStyle?: TitlebarStyle;
+  borderColor?: string;
   frameless: boolean;
   resizable: boolean;
   topmost: boolean;

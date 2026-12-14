@@ -28,6 +28,7 @@ export function WindowChrome({
   breadcrumb,
   leading,
   children,
+  spacerHeight,
 }: {
   title: string;
   variant: "bar" | "spacer" | "overlay";
@@ -36,9 +37,11 @@ export function WindowChrome({
   breadcrumb?: Breadcrumb;
   leading?: ReactNode;
   children?: ReactNode;
+  spacerHeight?: number;
 }) {
   if (variant === "spacer") {
-    return <div className="pg-chrome pg-chrome--spacer" jade-region-drag="" aria-hidden="true" />;
+    return <div className="pg-chrome pg-chrome--spacer" style={{ height: spacerHeight }}
+      jade-region-drag="" aria-hidden="true" />;
   }
   if (variant === "overlay") {
     return (

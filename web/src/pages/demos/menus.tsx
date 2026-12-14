@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState, type MouseEvent } from "react";
+import { jade, Menu } from "jadeview";
 
 import { api, type MenuSelection } from "../../bridge";
 import { Button, Switch } from "../../components/controls";
 import { Card, Code, Foot, Group, Row } from "../../components/primitives";
 import { SourceCode } from "../../components/SourceCode";
+import { MENU_SNIPPETS } from "../../data/menuSnippets";
 import type { DemoProps } from "./types";
 
 function useMenuSelection() {
@@ -30,8 +32,9 @@ function useMenuSelection() {
   return selection;
 }
 
-function MenuResult() {
-  const selection = useMenuSelection();
+function MenuResult({ frontend }: { frontend?: MenuSelection | null } = {}) {
+  const host = useMenuSelection();
+  const selection = frontend ?? host;
   return (
     <Row label="最近的菜单事件" block>
       <Code>{selection ? JSON.stringify(selection, null, 2) : "等待选择自定义菜单项"}</Code>
@@ -70,33 +73,57 @@ export function MenubarDemo({ toast, window, refresh }: DemoProps) {
   );
 }
 
-const POSITION_SNIPPET = `// 1. 量出触发按钮的矩形（WebView 视口坐标，等同窗口客户区 DIP）
-const rect = anchorRef.current!.getBoundingClientRect();
-
-// 2. 左边缘对齐按钮，顶边落在按钮下方 6px；量不到时传 undefined 回退鼠标位置
-await api.menuPopup("basic", rect
-  ? { x: Math.round(rect.left), y: Math.round(rect.bottom + 6) }
-  : undefined);`;
-
-const HOST_SNIPPET = `# 3. 宿主把坐标原样交给 Menu.popup；不带坐标时用当前鼠标位置
-menu = Menu.build_from_template(native, items)
-menu.popup(Window(native, window_id), x=x, y=y)`;
-
 /** 完全自定义的下拉菜单：直接在当前窗口弹出，不打开独立示例窗口。 */
-export function CustomMenuDemo({ toast }: DemoProps) {
+export function CustomMenuDemo({ toast, window }: DemoProps) {
+  const [pendingMenu, setPendingMenu] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [frontendSelection, setFrontendSelection] = useState<MenuSelection | null>(null);
+  const menuIcon = useRef<SVGSVGElement>(null);
+  const frontendMenu = useRef<Menu | null>(null);
+  useEffect(() => {
+    if (!jade.supports("menu.popup")) return;
+    const menu = Menu.buildFromTemplate([
+      { id: "sdk.open", label: "打开", icon: menuIcon.current ?? undefined,
+        click: (item) => setFrontendSelection({ name: "menu-command", item_id: item.id }) },
+      { type: "separator" },
+      { id: "sdk.wrap", type: "checkbox", label: "自动换行", checked: true,
+        click: (item) => setFrontendSelection({ name: "menu-command", item_id: item.id }) },
+    ]);
+    frontendMenu.current = menu;
+    void menu.prepare().catch(() => {});
+    return () => {
+      frontendMenu.current = null;
+      void menu.dispose().catch(() => {});
+    };
+  }, [window.theme]);
+  const requestInFlight = useRef(false);
+  useEffect(() => {
+    if (!pendingMenu || pendingMenu === "context") return;
+    // Native popups generally open before a loading indicator could be useful.
+    const timer = globalThis.setTimeout(() => setBusy(pendingMenu), 200);
+    return () => globalThis.clearTimeout(timer);
+  }, [pendingMenu]);
   const anchors = useRef<Partial<Record<"basic" | "cascade" | "selection", HTMLSpanElement | null>>>({});
 
   const open = async (
     variant: "basic" | "cascade" | "selection" | "context",
     position?: { x: number; y: number },
   ) => {
-    setBusy(variant);
+    if (requestInFlight.current) return;
+    requestInFlight.current = true;
+    setPendingMenu(variant);
     try {
-      await api.menuPopup(variant, position);
+      if (variant === "context" && frontendMenu.current) {
+        await frontendMenu.current.popup(position);
+      } else {
+        setFrontendSelection(null);
+        await api.menuPopup(variant, position);
+      }
     } catch (error) {
       toast(error instanceof Error ? error.message : String(error), "error");
     } finally {
+      requestInFlight.current = false;
+      setPendingMenu(null);
       setBusy(null);
     }
   };
@@ -107,7 +134,7 @@ export function CustomMenuDemo({ toast }: DemoProps) {
     void open(variant, rect ? { x: Math.round(rect.left), y: Math.round(rect.bottom + 6) } : undefined);
   };
 
-  /** 只在下方区域拦截右键：先挡掉默认菜单，再让宿主按鼠标位置弹出同一套菜单。 */
+  /** 只在该区域弹出 SDK 菜单。 */
   const openContextMenu = (event: MouseEvent<HTMLDivElement>) => {
     event.preventDefault();
     void open("context", { x: Math.round(event.clientX), y: Math.round(event.clientY) });
@@ -132,9 +159,9 @@ export function CustomMenuDemo({ toast }: DemoProps) {
               <Button busy={busy === "selection"} onClick={() => openBelow("selection")}>打开菜单 ▾</Button>
             </span>
           </Row>
-          <Row label="右键区域" hint="只在这块区域拦截右键，其他位置保持默认菜单；选中状态与下拉菜单共用。" block>
+          <Row label="右键区域" hint="通过前端 SDK 弹出菜单，并使用区域内的 SVG 作为菜单图标。" block>
             <div className="pg-menu-dropzone" onContextMenu={openContextMenu}>
-              <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor"
+              <svg ref={menuIcon} viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor"
                 strokeWidth="1.6" strokeLinejoin="round" aria-hidden="true">
                 <rect x="7" y="3" width="10" height="18" rx="5" />
                 <path d="M12 3v6" />
@@ -144,26 +171,13 @@ export function CustomMenuDemo({ toast }: DemoProps) {
               <span>只有这块区域弹出自定义菜单</span>
             </div>
           </Row>
-          <MenuResult />
+          <MenuResult frontend={frontendSelection} />
         </Card>
-        <Foot>下拉菜单由宿主 popup 接口弹出；右键由区域内的页面事件拦截后通知宿主，按鼠标位置弹出同一套菜单。</Foot>
       </Group>
-      <Group title="下拉框的定位逻辑" note="坐标以窗口客户区左上角为原点，单位 DIP">
-        <Card>
-          <Row label="前端：按按钮矩形定位"
-            hint="读取按钮的矩形而不是鼠标位置，键盘触发或鼠标停在按钮边缘时菜单都不会跑偏。" block>
-            <div className="pg-source pg-snippet">
-              <SourceCode code={POSITION_SNIPPET} language="TypeScript" />
-            </div>
-          </Row>
-          <Row label="宿主：直接交给菜单接口"
-            hint="宿主不再换算；菜单超出屏幕时由 JadeView 自动翻转，前端不需要重复计算。" block>
-            <div className="pg-source pg-snippet">
-              <SourceCode code={HOST_SNIPPET} language="Python" />
-            </div>
-          </Row>
+      <Group title="参考代码">
+        <Card className="pg-source">
+          <SourceCode code={MENU_SNIPPETS.custommenu.HTML} language="HTML" snippets={MENU_SNIPPETS.custommenu} />
         </Card>
-        <Foot>右键菜单不带坐标，仍按鼠标位置弹出——“跟随鼠标”就是宿主没有拿到坐标时的默认行为。</Foot>
       </Group>
     </>
   );

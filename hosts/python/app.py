@@ -130,7 +130,7 @@ class Playground:
         self.initialized = False
         self.trace_enabled = os.environ.get("JADEVIEW_PLAYGROUND_TRACE") == "1"
         self.open_started = {}
-        self.theme = "Dark" if windows_system_dark() else "Light"
+        self.theme = "System"
         self.is_windows = os.name == "nt"
         self.is_win11 = bool(self.native.lib.is_windows_11()) if self.is_windows else False
         self.keep_active_backdrop = self.is_win11 and sys.getwindowsversion().build >= DWMSBT_MIN_BUILD
@@ -465,8 +465,7 @@ class Playground:
         isolated = (dedicated or not self.is_windows or values.get("incognito")
             or values.get("background_throttling"))
         profile = "playground-" + str(self.next_profile) if isolated else None
-        return WebViewSettings(profile_name=profile, cors_allowed_origins=self.dev_origin,
-            postmessage_allowed_origins=self.dev_origin, **values)
+        return WebViewSettings(profile_name=profile, ipc_allowed_origins=self.dev_origin, **values)
 
     def detach_menu(self, identity):
         try:
@@ -556,6 +555,9 @@ class Playground:
         if not self.ready.wait(30):
             raise RuntimeError("JadeView did not report app-ready")
         mark("guiReady")
+        theme = C.create_string_buffer(9)
+        if self.native.lib.yaml_get(b"playground.yaml", b"appearance.theme", theme, len(theme)) == 1:
+            self.theme = {b'"Light"': "Light", b'"Dark"': "Dark"}.get(theme.value, "System")
         self.native.accepted("register_ipc_handler", encode(CHANNEL), self.receive)
         self.native.accepted("jade_on", b"drag-drop", self.dropped)
         self.native.accepted("set_webview_permission_handler", self.permission)
@@ -574,8 +576,10 @@ class Playground:
         # DWM's system backdrop attribute is available starting with Windows 11 22H2.
         mica = (windows_version is not None and windows_version.build >= DWMSBT_MIN_BUILD
                 and windows_version.product_type == VER_NT_WORKSTATION)
-        background = "#00000000" if mica else MAIN_WINDOW_BACKGROUND
-        url = self.entry + ("/index.html?surface=material" if mica else "/index.html")
+        background = "#00000000" if mica else self.window_background_for_theme(self.theme)
+        url = self.entry + "/index.html?theme=" + self.theme.lower()
+        if mica:
+            url += "&surface=material"
         options = WindowOptions(title=APP_TITLE, width=1380, height=880,
             min_width=1000, min_height=640, title_bar_style=style, theme=self.theme,
             titlebar_back=int(not overlay), titlebar_refresh=int(not overlay),
@@ -838,7 +842,7 @@ class Playground:
         height = integer("height", 820, 360, 2160)
         x, y = position("x"), position("y")
         style = launch.get("style", "default")
-        if style not in ("default", "BarOverlay", "hidden"):
+        if style not in ("default", "BarOverlay", "BarOverlay_Rounded", "hidden"):
             raise ValueError("Unknown title bar style")
         # 覆盖层示例的标题栏就是它要演示的东西，允许前端改会让页面与窗口对不上。
         style = {"dwm": "default", "overlay": "BarOverlay",
@@ -865,13 +869,14 @@ class Playground:
             show_logo = flag("splashLogo", True)
             encoded_logo = launch.get("splashLogoData")
             logo_data = decode_splash_logo(encoded_logo) if show_logo and encoded_logo is not None else None
+            light = self.resolve_theme_name(theme) == "Light"
             splash = SplashOptions(
                 logo_path=LOGO if show_logo and logo_data is None else None,
                 logo_data=logo_data,
                 background_color=splash_color(
-                    launch.get("splashBackground"), 0xFFF5F7F6 if theme == "Light" else 0xFF172622),
+                    launch.get("splashBackground"), 0xFFF5F7F6 if light else 0xFF172622),
                 accent_color=splash_color(
-                    launch.get("splashForeground"), 0xFF237B61 if theme == "Light" else 0xFF66D6AE),
+                    launch.get("splashForeground"), 0xFF237B61 if light else 0xFF66D6AE),
                 minimum_ms=integer("splashDuration", 1400, 0, 5000),
             )
         corner_presets = ("default", "small", "medium", "large", "extraLarge")
@@ -903,7 +908,7 @@ class Playground:
             identity = self.native.accepted("create_window", 0, C.byref(options), C.byref(features))
         else:
             settings = self.settings({"background_color": window_background},
-                dedicated=kind in ("resources", "permissions", "profiles"))
+                dedicated=kind in ("theme", "resources", "permissions", "profiles") or not follow_main_theme)
             # 带材质的窗口从创建起就是透明的，页面这一帧就要知道别铺不透明底色。
             url = self.entry + "/index.html?example=" + kind + "&theme=" + theme.lower()
             if transparent_view:
@@ -932,8 +937,18 @@ class Playground:
         elif kind == "overlay" and self.is_windows:
             fg, btn_bg, hover_bg = self.overlay_colors_for_theme(theme)
             self.native.accepted("set_titlebar_style", identity, 40, None, fg, btn_bg, hover_bg, None)
+        if kind == "corners" and not frameless and launch.get("borderColor") is not None:
+            self.native.wait_ready("window", identity)
+            self.set_border_color(identity, launch["borderColor"])
         self.trace("window-submitted", started, windowId=identity, kind=kind)
         return self.snapshot()
+
+    def set_border_color(self, identity, color):
+        if color is not None and (not isinstance(color, str) or
+                (color != "" and not re.fullmatch(r"#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?", color))):
+            raise ValueError("Invalid border color")
+        self.native.accepted("set_window_border_color", identity, encode(color) if color is not None else None)
+        self.windows[identity]["borderColor"] = color or None
 
     def dispatch(self, source, payload):
         action = payload.get("action", "hello")
@@ -946,6 +961,7 @@ class Playground:
                 "version": n.text("jadeview_version"), "engine": n.text("get_webview_version"),
                 "platform": platform.system(), "win11": self.is_win11,
                 "keepActiveBackdrop": self.keep_active_backdrop,
+                "windowBorderColor": platform.system() == "Windows" and hasattr(n.lib, "set_window_border_color"),
                 "pointerBits": C.sizeof(C.c_void_p) * 8, "snapshot": self.snapshot(),
                 "host": {
                     "language": "python",
@@ -1069,15 +1085,20 @@ class Playground:
                     n.accepted("set_window_theme", identity, encode(value))
                     self.windows[identity]["theme"] = value
                     self.theme = value
+                    self.notify_window_theme(identity, value)
                     for wid, record in list(self.windows.items()):
                         if wid != self.main_window and record.get("followMainTheme", True):
                             self.apply_window_theme(wid, value)
+                    if n.lib.yaml_set(b"playground.yaml", b"appearance.theme", encode(json.dumps(value))) != 1:
+                        raise RuntimeError("窗口主题已切换，保存失败")
                 else:
                     self.apply_window_theme(identity, value, follow_main=False)
             elif operation == "material":
                 value = self.validate_material(payload["value"])
                 n.accepted("set_window_backdrop", identity, encode(value))
                 self.windows[identity]["material"] = value
+            elif operation == "border-color":
+                self.set_border_color(identity, payload.get("value"))
             elif operation == "menubar":
                 record = self.windows[identity]
                 if record["kind"] != "theme":

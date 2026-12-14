@@ -2,6 +2,8 @@
 
 复用 Playground 的 React 前端和 `playground` IPC 协议，不需要 Python 运行宿主。使用 [JadeViewGo v3](https://github.com/luoxueyousheng/JadeViewGo) 与 JadeView `3.0.0-beta.4.26K01`（ABI `0x00030003`）。
 
+现有 Go 绑定使用旧结构体布局和 ABI `0x00030003`。升级到 JadeView 3.3 前需更新该绑定至 ABI `0x00030004`。当前 3.3 Playground 使用 Python 宿主。
+
 ## 开发模式
 
 要求 Go 1.23+、Node.js 22+。Windows 需要 WebView2 Runtime；Linux x64 需要下文列出的运行库。Go SDK 版本固定在 `hosts/go/go.mod`，无需本地 SDK 源码、workspace 或 replace。以下命令均从 Playground 仓库根目录运行：

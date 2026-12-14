@@ -385,7 +385,7 @@ func (h *host) spawn(kind string, l launch) (any, error) {
 		o.TitleBarStyle = "hidden"
 	}
 	switch o.TitleBarStyle {
-	case "default", "hidden", "BarOverlay":
+	case "default", "hidden", "BarOverlay", "BarOverlay_Rounded":
 	default:
 		return nil, errors.New("无效的标题栏模式")
 	}
@@ -428,7 +428,7 @@ func (h *host) spawn(kind string, l launch) (any, error) {
 	if kind == "empty" {
 		id = jade.CreateEmptyWindow(0, &o)
 	} else {
-		s := h.settings(kind == "profiles" || kind == "permissions" || kind == "resources")
+		s := h.settings(kind == "theme" || kind == "profiles" || kind == "permissions" || kind == "resources" || l.Theme != "")
 		s.BackgroundColor = o.BackgroundColor
 		q := url.Values{"example": {kind}, "theme": {strings.ToLower(o.Theme)}}
 		if o.Transparent {
@@ -491,6 +491,18 @@ func (t titlebar) native() (jade.TitlebarStyleOptions, error) {
 	return b, nil
 }
 
+func (h *host) notifyWindowTheme(id uint32, w *window, theme string) {
+	message := wire(object{"windowId": id, "theme": theme})
+	if w.controller != 0 {
+		jade.SendIPCMessage(w.controller, "playground.theme", message)
+	}
+	for view, pane := range h.panes {
+		if pane.parent == id {
+			jade.SendIPCMessage(view, "playground.theme", message)
+		}
+	}
+}
+
 func (h *host) windowStyle(w *window, id uint32, c command) (any, error) {
 	op := c.str("operation")
 	val, flag := c.str("value"), c.flag("value")
@@ -503,12 +515,17 @@ func (h *host) windowStyle(w *window, id uint32, c command) (any, error) {
 		ok = jade.SetTheme(id, val)
 		if ok {
 			w.data["theme"] = val
+			h.notifyWindowTheme(id, w, val)
 			if id == h.main {
 				h.theme = val
 				for wid, row := range h.windows {
 					if wid != id && row.followTheme && jade.SetTheme(wid, val) {
 						row.data["theme"] = val
+						h.notifyWindowTheme(wid, row, val)
 					}
+				}
+				if jade.YAMLSet("playground.yaml", "appearance.theme", wire(val)) != 1 {
+					return nil, errors.New("窗口主题已切换，保存失败")
 				}
 			} else {
 				w.followTheme = false
@@ -523,7 +540,7 @@ func (h *host) windowStyle(w *window, id uint32, c command) (any, error) {
 		return h.menuInstall(id, w, flag)
 	case "frame":
 		style := c.str("style")
-		if style != "default" && style != "hidden" && style != "BarOverlay" {
+		if style != "default" && style != "hidden" && style != "BarOverlay" && style != "BarOverlay_Rounded" {
 			return nil, errors.New("无效的边框模式")
 		}
 		ok = jade.SetWindowFrame(id, style)

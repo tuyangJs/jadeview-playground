@@ -162,6 +162,7 @@ export function ExamplePage({
           fields={sampleFields(kind)}
           defaultTitle={`${meta.title} · JadeView`}
           isWindows={runtime.platform === "Windows"}
+          windowBorderColor={runtime.windowBorderColor}
           win11={runtime.win11}
           keepActiveBackdrop={runtime.keepActiveBackdrop}
           theme={asLaunchTheme(snapshot.theme)}

@@ -1,6 +1,7 @@
 import type { HostDescriptor } from "../bridge";
 import type { LaunchOptions } from "../launch";
 import type { CodeLanguage, ExampleMeta } from "./catalog";
+import { getMenuSnippets } from "./menuSnippets";
 
 export type SnippetMap = Partial<Record<string, string>>;
 
@@ -30,6 +31,9 @@ export function normalizeLanguageLabel(language?: string): string | undefined {
     js: "JavaScript",
     typescript: "TypeScript",
     ts: "TypeScript",
+    html: "HTML",
+    react: "React",
+    vue: "Vue",
     csharp: "C#",
     "c#": "C#",
     cs: "C#",
@@ -174,6 +178,9 @@ export function resolveExampleSnippets(
   host?: HostDescriptor,
   metaSnippets?: SnippetMap,
 ): Record<string, string> {
+  const menuSnippets = getMenuSnippets(kind);
+  if (menuSnippets) return menuSnippets;
+
   const merged: Record<string, string> = {};
   if (baseCode) {
     merged[baseLanguage] = baseCode;
