@@ -7,11 +7,20 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { api, type RuntimeInfo, type Snapshot } from "./bridge";
+import { api, hasBridge, type RuntimeInfo, type Snapshot } from "./bridge";
 
 const HELLO_RETRY = 25;
 const HELLO_DELAY = 160;
 const POLL_MS = 2000;
+
+let pendingHello: { request: Promise<RuntimeInfo>; started: number } | undefined;
+
+export function beginRuntimeConnection(): void {
+  if (pendingHello || !hasBridge()) return;
+  pendingHello = { started: performance.now(), request: api.hello() };
+  // The effect handles errors and retries once it consumes this request.
+  void pendingHello.request.catch(() => {});
+}
 
 export interface RuntimeState {
   runtime: RuntimeInfo | null;
@@ -37,10 +46,12 @@ export function useRuntime(): RuntimeState {
   useEffect(() => {
     let cancelled = false;
     let retryTimer: number | undefined;
-    const started = performance.now();
+    const started = pendingHello?.started ?? performance.now();
     const connect = async (attempt: number): Promise<void> => {
       try {
-        const info = await api.hello();
+        const initial = pendingHello;
+        pendingHello = undefined;
+        const info = await (initial?.request ?? api.hello());
         if (cancelled) return;
         setRuntime(info);
         setSnapshot(info.snapshot);

@@ -1,0 +1,38 @@
+{
+  "nsis": {
+    "appDir": "",
+    "appId": "",
+    "appName": "",
+    "appVersion": "",
+    "compressionLevel": 3,
+    "createDesktopShortcut": true,
+    "excludeFiles": [],
+    "fileAssociations": [],
+    "iconPath": "",
+    "installDir": "",
+    "installScope": "both",
+    "languages": [
+      "SimpChinese",
+      "English"
+    ],
+    "mainExe": "",
+    "outputDir": "",
+    "versionMode": "custom",
+    "webview2": {
+      "minVersion": "",
+      "mode": "downloadBootstrapper"
+    }
+  },
+  "options": {
+    "followSymlinks": false,
+    "includeHidden": false,
+    "sortByPath": true,
+    "unpackPatternInput": "**/*.node\n**/*.dll"
+  },
+  "outputFile": "D:\\nodejsApp\\jadeview-next-playground\\app.japk",
+  "signing": {
+    "certificateId": ""
+  },
+  "sourceDir": "",
+  "updatedAt": "2026-12-12T13:13:33.730Z"
+}

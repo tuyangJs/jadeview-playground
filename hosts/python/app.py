@@ -1278,6 +1278,29 @@ class Playground:
         self.native.zero("get_japk_mount_capabilities", C.byref(value))
         return {name: getattr(value, name) for name, _ in value._fields_}
 
+    def bind_quick_reopen(self, reopen):
+        # The runtime checks only whether this window-closing reply is non-null.
+        veto = C.create_string_buffer(b"parked")
+
+        @IPC_CALLBACK
+        def on_close(window, raw):
+            if window != self.main_window or not window or self.stopped.is_set():
+                return None
+            try:
+                if json.loads(raw or b"{}").get("source") != "system" or len(self.windows) != 1:
+                    return None
+                if not reopen.park():
+                    return None
+                self.native.accepted("set_window_visible", window, 0)
+                self.stopped.set()
+                return C.addressof(veto)
+            except Exception:
+                reopen.close()
+                return None
+
+        self.native.accepted("jade_on", b"window-closing", on_close)
+        self.native.callbacks.append(on_close)
+
     def close(self):
         # Finish accepted jobs before asking the runtime to drain callbacks.
         self.commands.shutdown(wait=True, cancel_futures=True)
@@ -1308,6 +1331,8 @@ def main():
     frontend.add_argument("--dev", nargs="?", const="", metavar="URL",
         help="启动 Vite 并加载其地址，也可连接已运行的本机 Vite 地址")
     parser.add_argument("--data", type=Path)
+    parser.add_argument("--quick-reopen", action="store_true",
+        help="Windows: keep the main window hidden for up to five seconds for a quick reopen")
     parser.add_argument("--example", help="启动后打开指定示例，例如 splash、contextmenu 或 menubar")
     args = parser.parse_args()
     library = args.dll or Path(os.environ.get("JADEVIEW_LIBRARY",
@@ -1318,6 +1343,15 @@ def main():
             (args.frontend.is_file() and args.frontend.suffix.lower() in (".asar", ".japk"))):
         fail_startup(parser, f"未找到前端产物: {args.frontend}\n请先执行 npm run build 生成 web/dist，或使用 --dev。")
     data = args.data or ROOT / (".data" if args.dev is None else ".data/dev")
+    reopen = None
+    if args.quick_reopen:
+        if os.name != "nt" or args.example:
+            parser.error("--quick-reopen only supports the Windows main window")
+        from .quick_reopen import QuickReopen, reopen_key
+        reopen = QuickReopen(reopen_key(data, library, args.frontend, args.dev))
+        if reopen.activate_existing():
+            print("PLAYGROUND_REOPENED", flush=True)
+            return 0
     server = nullcontext((None, None)) if args.dev is None else vite_frontend(ROOT, args.dev)
     try:
         with server as (origin, process):
@@ -1325,10 +1359,22 @@ def main():
                 dev_origin=origin)
             try:
                 app.start()
-                while not app.stopped.wait(.5):
+                if reopen:
+                    app.bind_quick_reopen(reopen)
+                while True:
+                    if app.stopped.wait(.5):
+                        if reopen is None or not reopen.wait():
+                            break
+                        app.stopped.clear()
+                        app.native.accepted("set_window_visible", app.main_window, 1)
+                        app.native.accepted("set_window_focus", app.main_window)
+                        reopen.confirm()
+                        reopen.close()
                     if process is not None and process.poll() is not None:
                         raise RuntimeError(f"Vite 已退出，退出码 {process.returncode}")
             finally:
+                if reopen:
+                    reopen.close()
                 app.close()
     except KeyboardInterrupt:
         pass

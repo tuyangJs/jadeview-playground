@@ -5,6 +5,7 @@ import "overlayscrollbars/styles/overlayscrollbars.css";
 import "./style.css";
 import "./playground.css";
 import App from "./App";
+import { beginRuntimeConnection } from "./runtime";
 import { startSkinSync } from "./lib/theme";
 import { usePrefs } from "./lib/prefs";
 import { initHostLanguageModules } from "./hosts";
@@ -16,6 +17,7 @@ if (!host) {
   throw new Error("缺少挂载点 #root");
 }
 
+beginRuntimeConnection();
 startSkinSync();
 
 /**
