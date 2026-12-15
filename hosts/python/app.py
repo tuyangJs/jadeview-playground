@@ -10,7 +10,7 @@ import os
 from pathlib import Path
 import platform
 import re
-from struct import unpack_from
+from struct import calcsize, unpack_from
 import sys
 import threading
 import time
@@ -18,9 +18,47 @@ from urllib.parse import urlsplit
 import webbrowser
 from .dev import vite_frontend
 from .layout import layout_bounds
-from .native import (Native, Bounds, WindowOptions, WebViewSettings, ObjectState,
-    MountCapabilities, Notification, IPC_CALLBACK, PERMISSION_CALLBACK, encode)
-from .sdk import JadeViewError, Menu, SplashOptions, WebView, Window, WindowFeatures
+
+
+def jadeui_root():
+    """Locate the jadeui SDK checkout this host is built against."""
+    override = os.environ.get("JADEUI_SDK_PATH")
+    candidates = [Path(override)] if override else []
+    candidates.append(Path(__file__).resolve().parents[3] / "Jadeui")
+    for candidate in candidates:
+        if (candidate / "jadeui" / "__init__.py").is_file():
+            return candidate
+    return None
+
+
+SDK_ROOT = jadeui_root()
+if SDK_ROOT is None:
+    raise ImportError("未找到 jadeui SDK，请把 JADEUI_SDK_PATH 指向 jadeui 仓库根目录")
+if str(SDK_ROOT) not in sys.path:
+    sys.path.insert(0, str(SDK_ROOT))
+
+from jadeui import (Clipboard, IPCManager, JadeUIApp, JadeUIError, Japk, LocalServer, Menu,
+    Notification, Storage, System, Tray, WebView, WebViewSettings, Window, on_app_event,
+    on_webview_event, on_window_event)
+from jadeui.core.types import JadeSplashOptions
+
+
+def utf8(value):
+    """把可选字符串转成运行库需要的 UTF-8 字节"""
+    return value.encode("utf-8") if isinstance(value, str) else value
+
+
+def frame_style_for(title_bar_style, frameless):
+    """把 3.x 的 title_bar_style/noframe 组合映射成 jadeui 的 frame_style。
+
+    jadeui 只暴露 normal / no-titlebar / borderless / title-overlay 四种固定组合，
+    没有 BarOverlay_Rounded，也没有「无边框 + 覆盖层」；这里取最接近的组合。
+    """
+    if frameless:
+        return "borderless"
+    return {"default": "normal", "hidden": "no-titlebar", "BarOverlay": "title-overlay",
+        "BarOverlay_Rounded": "title-overlay"}.get(title_bar_style, "normal")
+
 
 def resolve_root() -> Path:
     """Resolve the workspace/bundle root for both source runs and compiled executables."""
@@ -109,7 +147,9 @@ def splash_color(value, default):
 
 class Playground:
     def __init__(self, library: Path, frontend: Path, data: Path, example=None, *, dev_origin=None):
-        self.native = Native(library)
+        # jadeui 用自己的下载器/查找器定位运行库，这里把 --dll / 默认路径交给它。
+        os.environ["JADEVIEW_LIBRARY"] = str(library)
+        self.app = JadeUIApp()
         self.frontend, self.data, self.example = frontend, data, example
         self.dev_origin = dev_origin
         self.ready, self.stopped = threading.Event(), threading.Event()
@@ -118,12 +158,17 @@ class Playground:
         self.events = deque(maxlen=400)
         self.serial = 0
         self.windows, self.panes, self.trusted = {}, {}, set()
+        self.window_objects = {}
         self.controllers = {}
         self.menu_selections = {}
         self.custom_popup_state = None
         self.context = threading.local()
+        # url -> 拥有该资源的 WebView ID
         self.resources = {}
-        self.main_window = self.controller = self.tray = 0
+        self.ipc = self.subscription = self.entry = None
+        self.main_window = self.controller = 0
+        self.main_window_object = None
+        self.tray = None
         self.next_profile = 0
         self.permission_policies = {}
         self.tray_topmost = False
@@ -132,10 +177,8 @@ class Playground:
         self.open_started = {}
         self.theme = "System"
         self.is_windows = os.name == "nt"
-        self.is_win11 = bool(self.native.lib.is_windows_11()) if self.is_windows else False
-        self.keep_active_backdrop = self.is_win11 and sys.getwindowsversion().build >= DWMSBT_MIN_BUILD
-        self.native.subscribe("app", 0, self.on_event)
-        self.bind_callbacks()
+        self.is_win11 = False
+        self.keep_active_backdrop = False
 
     def record(self, event):
         with self.lock:
@@ -151,7 +194,23 @@ class Playground:
             print("PLAYGROUND_TIMING " + json.dumps({"stage": name,
                 "elapsedNs": str(time.perf_counter_ns() - started), **fields}), flush=True)
 
-    def on_event(self, event):
+    @staticmethod
+    def localize_event(payload):
+        """jadeui 事件字典 -> 前端依赖的事件记录（camelCase 字段保持不变）"""
+        return {"name": payload.get("name", ""),
+            "sourceKind": payload.get("source_kind", 0),
+            "sourceId": str(payload.get("source_id", 0)),
+            "windowId": payload.get("window_id", 0),
+            "webviewId": payload.get("webview_id", 0),
+            "sequence": str(payload.get("sequence", 0)),
+            "requestId": str(payload.get("request_id", 0)),
+            "state": payload.get("state", 0),
+            "error": payload.get("error", 0),
+            "replayed": bool(payload.get("replayed", False)),
+            "data": payload.get("data")}
+
+    def on_event(self, payload):
+        event = self.localize_event(payload)
         self.record(event)
         if event["name"] == "app-ready":
             if isinstance(event["data"], dict) and event["data"].get("ok"):
@@ -163,6 +222,7 @@ class Playground:
         if event["name"] == "window-closed":
             with self.lock:
                 self.windows.pop(event["windowId"], None)
+                self.window_objects.pop(event["windowId"], None)
                 self.controllers.pop(event["windowId"], None)
                 self.menu_selections.pop(event["windowId"], None)
             if event["windowId"] == self.main_window:
@@ -172,9 +232,8 @@ class Playground:
             self.panes.pop(view, None)
             self.trusted.discard(view)
             self.permission_policies.pop(view, None)
-            for url, resource in list(self.resources.items()):
-                if resource.webview_id == view:
-                    resource.closed = True
+            for url, owner in list(self.resources.items()):
+                if owner == view:
                     self.resources.pop(url, None)
         if event["name"] == "window-all-closed":
             self.stopped.set()
@@ -201,21 +260,20 @@ class Playground:
                         checked = not window["menuChecked"]
                         try:
                             self.set_example_menu(identity, checked)
-                        except JadeViewError as error:
+                        except (JadeUIError, RuntimeError) as error:
                             self.record({"name": "menu-update-error", "windowId": identity, "data": str(error)})
                         else:
                             selection["checked"] = checked
                     self.menu_selections[identity] = selection
 
     def set_example_menu(self, identity, checked):
-        menu = Menu.build_from_template(self.native, [
-            {"label": "示例", "submenu": [
-                {"id": "sample.hello", "label": "发送事件", "icon_path": LOGO},
-                {"type": "separator"},
-                {"id": "sample.checked", "label": "复选示例", "type": "checkbox", "checked": checked},
-            ]},
-        ])
-        Window(self.native, identity).set_menu(menu)
+        items = [{"label": "示例", "children": [
+            {"id": "sample.hello", "label": "发送事件", "icon_path": LOGO},
+            {"type": "separator"},
+            {"id": "sample.checked", "label": "复选示例", "type": "checkbox", "checked": checked},
+        ]}]
+        if not Menu.set_window_menu(identity, items):
+            raise RuntimeError("window menu rejected")
         self.windows[identity].update({"customMenubar": True, "menuChecked": checked})
 
     def popup_menu_state(self):
@@ -262,18 +320,18 @@ class Playground:
 
         if variant == "cascade":
             return [
-                {"label": "文件", "submenu": [
+                {"label": "文件", "children": [
                     {**command("popup.new", "新建文件", "Ctrl+N"), **icon},
                     command("popup.open", "打开…", "Ctrl+O"),
-                    {"label": "最近打开", "submenu": [
+                    {"label": "最近打开", "children": [
                         {"id": "popup.recent.design", "label": "设计稿.japk"},
                         {"id": "popup.recent.notes", "label": "说明文档.md"},
-                        {"label": "更多历史", "submenu": [
+                        {"label": "更多历史", "children": [
                             {"id": "popup.recent.old", "label": "上周的备份.japk"},
                         ]},
                     ]},
                 ]},
-                {"label": "编辑", "submenu": [
+                {"label": "编辑", "children": [
                     {"id": "popup.wrap", "label": "自动换行", "type": "checkbox",
                      "checked": state["wrap"]},
                 ]},
@@ -284,7 +342,7 @@ class Playground:
         return [
             {**command("popup.new", "新建文件", "Ctrl+N"), **icon},
             command("popup.open", "打开…", "Ctrl+O"),
-            {"label": "最近打开", "submenu": [
+            {"label": "最近打开", "children": [
                 {"id": "popup.recent.design", "label": "设计稿.japk"},
                 {"id": "popup.recent.notes", "label": "说明文档.md"},
             ]},
@@ -303,7 +361,7 @@ class Playground:
         return [
             {"id": "popup.new", "label": "新建文件"},
             {"id": "popup.open", "label": "打开…"},
-            {"label": "最近打开", "submenu": [
+            {"label": "最近打开", "children": [
                 {"id": "popup.recent.design", "label": "设计稿.japk"},
                 {"id": "popup.recent.notes", "label": "说明文档.md"},
             ]},
@@ -337,43 +395,52 @@ class Playground:
     def show_custom_popup(self, variant="basic", position=None):
         """完全自定义的弹出菜单：直接弹在调用窗口上，不创建示例窗口。"""
         identity = self.owned_window(None)
-        menu = Menu.build_from_template(self.native, self.custom_menu_items(variant))
-        window = Window(self.native, identity)
+        items = self.custom_menu_items(variant)
         if position:
-            return menu.popup(window, x=position[0], y=position[1])
-        return menu.popup(window)
+            return Menu.popup(items, identity, x=position[0], y=position[1])
+        return Menu.popup(items, identity)
 
     def notify(self, text, title=APP_TITLE):
-        params = Notification(encode(title), encode(text), None, -1, None, None, None, None)
-        return self.native.lib.show_notification(C.byref(params))
+        return Notification.show(title, text)
+
+    def window_for(self, identity):
+        """取回创建时保存的 Window 对象（jadeui 的窗口对象与 ID 一一对应）"""
+        window = self.window_objects.get(identity) or Window.get_window_by_id(identity)
+        if window is None or window.id is None:
+            raise ValueError("Unknown playground Window ID")
+        return window
+
+    def view_for(self, identity):
+        return WebView(identity)
 
     def tray_command(self, item):
         """托盘菜单动作。菜单项见 show_tray_menu。"""
-        n = self.native.lib
+        window = self.main_window_object
         if item == "quit":
             self.stopped.set()
-        elif item == "show" and self.main_window:
-            n.set_window_visible(self.main_window, 1)
-            n.set_window_focus(self.main_window)
-        elif item == "minimize" and self.main_window:
-            n.minimize_window(self.main_window)
-        elif item == "topmost" and self.main_window:
+        elif item == "show" and window is not None:
+            window.set_visible(True)
+            window.focus()
+        elif item == "minimize" and window is not None:
+            window.minimize()
+        elif item == "topmost" and window is not None:
             self.tray_topmost = not self.tray_topmost
-            n.set_window_always_on_top(self.main_window, 1 if self.tray_topmost else 0)
+            window.set_always_on_top(self.tray_topmost)
             self.notify(f"窗口置顶已{'开启' if self.tray_topmost else '关闭'}")
-        elif item == "reset" and self.main_window:
-            n.set_window_size(self.main_window, 1380, 880)
-            n.set_window_position(self.main_window, 120, 120)
+        elif item == "reset" and window is not None:
+            window.set_size(1380, 880)
+            window.set_position(120, 120)
             self.notify("窗口位置与大小已重置")
         elif item == "devtools" and self.controller:
-            n.open_devtools(self.controller)
+            WebView(self.controller).open_devtools()
         elif item == "about":
             self.notify(f"{APP_TITLE} · 托盘菜单演示", "关于 Playground")
 
     def show_tray_menu(self):
-        menu = Menu.build_from_template(self.native, [
+        # 3.x 不再提供托盘菜单，右键时按鼠标位置弹出独立菜单。
+        Menu.popup([
             {"id": "tray.show", "label": "显示主窗口", "icon_path": LOGO},
-            {"label": "窗口", "submenu": [
+            {"label": "窗口", "children": [
                 {"id": "tray.topmost", "label": "窗口置顶", "type": "checkbox",
                  "checked": self.tray_topmost},
                 {"id": "tray.reset", "label": "重置位置与大小"},
@@ -384,13 +451,12 @@ class Playground:
             {"type": "separator"},
             {"id": "tray.quit", "label": "退出 Playground"},
         ])
-        menu.popup()
 
     def configure_context_menu(self, source, payload):
-        webview = WebView(self.native, source)
+        webview = WebView(source)
         mode = payload["mode"]
         if mode == "default":
-            webview.clear_context_menu()
+            webview.set_context_menu([])
             return True
         if mode != "sample":
             raise ValueError("未知菜单模式")
@@ -399,29 +465,31 @@ class Playground:
             Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
         )
         font = next((path for path in candidates if path.is_file()), None)
+        # 3.x 模板用 item_id/children 表达 id 与子菜单；role 项写成 type="native"。
         items = [
-            {"id": "context.image", "label": "PNG 图标", "icon_path": LOGO},
+            {"item_id": "context.image", "label": "PNG 图标", "icon_path": LOGO},
         ]
         if font:
-            items.append({"id": "context.glyph", "label": "字体图标", "icon_path": font,
+            items.append({"item_id": "context.glyph", "label": "字体图标", "icon_path": font,
                           "icon_codepoint": 0x2605})
         items.extend([
-            {"id": "context.separator", "kind": "separator"},
-            {"role": "copy"},
-            {"role": "selectAll"},
-            {"id": "context.more", "kind": "submenu", "label": "更多"},
-            {"id": "context.action", "parent_id": "context.more", "label": "发送自定义事件"},
+            {"type": "separator"},
+            {"type": "native", "label": "copy"},
+            {"type": "native", "label": "selectAll"},
+            {"item_id": "context.more", "label": "更多", "children": [
+                {"item_id": "context.action", "label": "发送自定义事件"},
+            ]},
         ])
-        webview.set_context_menu(items)
+        if not webview.set_context_menu(items):
+            raise RuntimeError("context menu rejected")
         return True
 
     def bind_callbacks(self):
-        native = self.native
-        @IPC_CALLBACK
+        @self.ipc.on(CHANNEL)
         def receive(source, raw):
             started = time.perf_counter_ns()
             try:
-                payload = json.loads(raw.decode("utf-8")) if raw else {}
+                payload = json.loads(raw) if raw else {}
                 if not isinstance(payload, dict):
                     raise ValueError("Expected an object")
                 result = self.commands.submit(self.dispatch, source, payload).result()
@@ -432,25 +500,19 @@ class Playground:
                 response = {"ok": False, "error": str(error)}
                 self.record({"name": "command-error", "webviewId": source,
                     "data": str(error)})
-            return native.lib.jade_text_create(encode(json.dumps(response, ensure_ascii=False)))
-        @PERMISSION_CALLBACK
-        def permission(source, raw):
-            try:
-                event = json.loads(raw.decode("utf-8")) if raw else {}
-                decision = self.permission_policies.get(source, 0)
-                self.record({"name": "permission", "webviewId": source,
-                    "data": event, "decision": decision})
-                return decision
-            except Exception:
-                return -1
-        @IPC_CALLBACK
-        def dropped(source, raw):
-            self.record({"name": "drag-drop", "webviewId": source,
-                "data": raw.decode("utf-8", "replace") if raw else ""})
-            return None
-        native.callbacks.extend([receive, permission, dropped])
-        self.receive, self.permission = receive, permission
-        self.dropped = dropped
+            return json.dumps(response, ensure_ascii=False)
+        self.receive = receive
+
+    def permission(self, webview_id, request):
+        """3.x 权限决策：jadeui 的公共回调只接受 True/False（True=允许，False=默认）。"""
+        try:
+            event = json.loads(request) if request else {}
+            decision = self.permission_policies.get(webview_id, 0)
+            self.record({"name": "permission", "webviewId": webview_id,
+                "data": event, "decision": decision})
+            return decision == 1
+        except Exception:
+            return False
 
     def settings(self, values=None, *, dedicated=False):
         self.next_profile += 1
@@ -465,15 +527,31 @@ class Playground:
         isolated = (dedicated or not self.is_windows or values.get("incognito")
             or values.get("background_throttling"))
         profile = "playground-" + str(self.next_profile) if isolated else None
-        return WebViewSettings(profile_name=profile, ipc_allowed_origins=self.dev_origin, **values)
+        return WebViewSettings(
+            autoplay=bool(values.get("autoplay", False)),
+            background_throttling=int(values.get("background_throttling") or 0),
+            allow_right_click=bool(values.get("allow_right_click", True)),
+            ua=utf8(values.get("user_agent")),
+            preload_js=utf8(values.get("preload_js")),
+            autofill=bool(values.get("password_autofill", False)),
+            general_autofill_enabled=bool(values.get("form_autofill", False)),
+            incognito=bool(values.get("incognito", False)),
+            devtools=int(values.get("devtools") or 0),
+            zoom_factor=float(values.get("zoom_factor") or 0),
+            background_color=utf8(values.get("background_color")),
+            profile_name=utf8(profile),
+            cors_whitelist=utf8(self.dev_origin))
 
     def detach_menu(self, identity):
         try:
-            self.native.wait_ready("window", identity)
+            window = self.window_objects.get(identity)
+            if window is None:
+                return
+            window.wait_ready()
             with self.lock:
                 if self.windows.get(identity, {}).get("menuBarVisible"):
                     return
-                ok = Window(self.native, identity).set_menu(None)
+                ok = Menu.set_window_menu(identity, [])
             print(f"MENU_DETACHED {identity} ok={ok}", flush=True)
         except Exception as error:
             print(f"MENU_DETACH_FAILED {identity} {error!r}", flush=True)
@@ -488,12 +566,12 @@ class Playground:
         # 窗口要在注册表里就绪后菜单接口才接受调用，放到线程里等。
         if kind != "menubar":
             threading.Thread(target=self.detach_menu, args=(identity,), daemon=True).start()
-        self.native.subscribe("window", identity, self.on_event)
+        on_window_event(identity, 0, self.on_event)
 
     def subscribe_view(self, identity, trusted=True):
         if trusted:
             self.trusted.add(identity)
-        self.native.subscribe("webview", identity, self.on_event)
+        on_webview_event(identity, 0, self.on_event)
 
     def resolve_theme_name(self, theme: str) -> str:
         if theme in ("Dark", "Light"):
@@ -509,7 +587,7 @@ class Playground:
         return b"#f4f6fb", b"#ffffff10", b"#ffffff20"
 
     def notify_window_theme(self, window_id: int, theme: str):
-        payload = encode(json.dumps({"windowId": window_id, "theme": theme}, ensure_ascii=False))
+        payload = json.dumps({"windowId": window_id, "theme": theme}, ensure_ascii=False)
         targets = []
         controller = self.controllers.get(window_id)
         if controller and controller in self.trusted:
@@ -519,22 +597,22 @@ class Playground:
                 targets.append(pane_id)
         for view_id in targets:
             try:
-                self.native.accepted("send_ipc_message", view_id, b"playground.theme", payload)
+                self.ipc.send_to_view(view_id, "playground.theme", payload)
             except Exception:
                 pass
 
     def apply_window_theme(self, identity: int, value: str, *, follow_main: bool | None = None):
-        self.native.accepted("set_window_theme", identity, encode(value))
+        window = self.window_for(identity)
+        window.set_theme(value)
         record = self.windows[identity]
         record["theme"] = value
         if follow_main is not None:
             record["followMainTheme"] = follow_main
         if record.get("material", "default") == "default" and not record.get("transparentView"):
-            color = self.window_background_for_theme(value) + "ff"
-            self.native.accepted("set_window_background_color", identity, encode(color))
+            window.set_background_color(self.window_background_for_theme(value) + "ff")
         if record.get("kind") == "overlay" and self.is_windows and not record.get("customOverlayStyle"):
-            fg, btn_bg, hover_bg = self.overlay_colors_for_theme(value)
-            self.native.accepted("set_titlebar_style", identity, 40, None, fg, btn_bg, hover_bg, None)
+            fg, _button_bg, hover_bg = self.overlay_colors_for_theme(value)
+            window.set_titlebar_overlay(40, fg.decode("utf-8"), hover_bg.decode("utf-8"))
         self.notify_window_theme(identity, value)
 
     def start(self):
@@ -548,26 +626,30 @@ class Playground:
             self.trace("startup." + name, phase)
             phase = now
         self.data.mkdir(parents=True, exist_ok=True)
-        self.native.accepted("JadeView_init", 1, None, encode(str(self.data)),
-            encode(APP_TITLE), encode(APP_SIGNATURE), 0)
+        self.app.initialize(enable_dev_tools=True, log_file=None,
+            data_directory=str(self.data), app_name=APP_TITLE,
+            app_signature=APP_SIGNATURE, single_instance=False)
         self.initialized = True
         mark("initCall")
-        if not self.ready.wait(30):
-            raise RuntimeError("JadeView did not report app-ready")
+        deadline = time.monotonic() + 30
+        while not self.app.is_app_ready():
+            if time.monotonic() >= deadline:
+                raise RuntimeError("JadeView did not report app-ready")
+            time.sleep(.01)
         mark("guiReady")
-        theme = C.create_string_buffer(9)
-        if self.native.lib.yaml_get(b"playground.yaml", b"appearance.theme", theme, len(theme)) == 1:
-            self.theme = {b'"Light"': "Light", b'"Dark"': "Dark"}.get(theme.value, "System")
-        self.native.accepted("register_ipc_handler", encode(CHANNEL), self.receive)
-        self.native.accepted("jade_on", b"drag-drop", self.dropped)
-        self.native.accepted("set_webview_permission_handler", self.permission)
+        self.is_win11 = System.is_windows_11() if self.is_windows else False
+        self.keep_active_backdrop = (self.is_win11
+            and sys.getwindowsversion().build >= DWMSBT_MIN_BUILD)
+        stored = Storage.get("playground.yaml", "appearance.theme", "System")
+        self.theme = stored if stored in ("Light", "Dark") else "System"
+        self.subscription = on_app_event(0, self.on_event)
+        self.ipc = IPCManager()
+        self.bind_callbacks()
+        self.app.set_permission_handler(self.permission)
         if self.dev_origin:
             self.entry = self.dev_origin
         else:
-            entry = C.create_string_buffer(1024)
-            self.native.accepted("set_protocol_service_path", encode(str(self.frontend)),
-                entry, len(entry), 0)
-            self.entry = entry.value.decode("utf-8")
+            self.entry = LocalServer().start("app", str(self.frontend))
         mark("handlersAndResources")
         # The page owns the title and drag region. JadeView supplies the window controls.
         overlay = self.is_windows or platform.system() == "Linux"
@@ -580,14 +662,17 @@ class Playground:
         url = self.entry + "/index.html?theme=" + self.theme.lower()
         if mica:
             url += "&surface=material"
-        options = WindowOptions(title=APP_TITLE, width=1380, height=880,
-            min_width=1000, min_height=640, title_bar_style=style, theme=self.theme,
-            titlebar_back=int(not overlay), titlebar_refresh=int(not overlay),
-            background_material="mica" if mica else None, transparent=int(mica),
-            background_color=background)
-        window = self.native.create_window(url, options=options,
-            settings=self.settings({"background_color": background}))
+        # 先建空窗口，再用 add_webview 带完整 WebViewSettings 挂载默认视图；
+        # jadeui 的 Window 创建入口不透传 devtools/profile/视图底色。
+        window = Window(title=APP_TITLE, width=1380, height=880,
+            min_width=1000, min_height=640, frame_style=frame_style_for(style, False),
+            theme=self.theme, transparent=mica, background_color=background,
+            backdrop="mica" if mica else None, with_webview=False)
+        # jadeui 的 Window 在 show() 时才真正建窗并分配 ID。
+        window.show()
         self.main_window = window.id
+        self.main_window_object = window
+        self.window_objects[window.id] = window
         self.open_started[window.id] = started
         self.subscribe_window(window.id, "main")
         main = self.windows[window.id]
@@ -595,25 +680,27 @@ class Playground:
         main["material"] = "mica" if mica else "default"
         if overlay:
             main["components"].update(back=False, refresh=False)
-        # Combined creation reserves both IDs before the UI starts building.
-        # Register page authority before navigation can send its first hello.
-        self.controller = self.native.lib.get_default_webview(window.id)
-        if not self.controller:
-            raise RuntimeError("Combined window creation did not reserve a default WebView")
+            window.set_titlebar_components(False, False, True, True, True)
+        view = window.add_webview(url,
+            settings=self.settings({"background_color": background}))
+        window.set_default_webview(view)
+        # 运行库用 0 表示 set_default_webview 成功，这里按实际默认视图复核。
+        if window.default_webview is None:
+            raise RuntimeError("Failed to set the default WebView")
+        self.controller = view.id
         self.subscribe_view(self.controller)
         self.controllers[window.id] = self.controller
         if self.is_windows:
             # Keep this in sync with --pg-titlebar-height in window-chrome.css.
-            self.native.accepted("set_titlebar_style", window.id, MAIN_TITLEBAR_HEIGHT,
-                None, None, None, None, None)
+            window.set_titlebar_overlay(MAIN_TITLEBAR_HEIGHT)
         mark("windowSubmitted")
-        self.native.wait_ready("window", window.id)
+        window.wait_ready()
         mark("windowReady")
-        self.native.wait_ready("webview", self.controller)
+        view.wait_ready()
         mark("webviewReady")
         print("PLAYGROUND_READY " + json.dumps({"windowId": self.main_window,
-            "webviewId": self.controller, "version": self.native.text("jadeview_version"),
-            "pointerBits": C.sizeof(C.c_void_p) * 8,
+            "webviewId": self.controller, "version": System.jadeview_version() or "",
+            "pointerBits": calcsize("P") * 8,
             "startupNs": time.perf_counter_ns() - started, "timingsNs": timings}, ensure_ascii=False), flush=True)
         target = self.example or os.environ.get("PLAYGROUND_OPEN")
         if target:
@@ -630,7 +717,7 @@ class Playground:
         if source not in self.trusted:
             raise PermissionError("This WebView does not have access to playground controls")
         # Navigating a trusted local view to a remote site must remove host authority.
-        url = self.native.text("get_webview_url", source)
+        url = WebView(source).get_url() or ""
         parsed = urlsplit(url)
         origin = (parsed.scheme, parsed.netloc.lower())
         entry = urlsplit(self.entry)
@@ -660,14 +747,16 @@ class Playground:
             raise ValueError("The controller WebView is reserved")
         if identity not in self.panes and identity not in self.trusted:
             raise ValueError("Unknown playground WebView ID")
-        if self.native.lib.get_webview_parent_window_id(identity) != self.owned_window(None):
+        if WebView(identity).parent_window_id != self.owned_window(None):
             raise PermissionError("This WebView belongs to a different example window")
         return identity
 
     def state(self, identity, kind):
-        state = ObjectState()
-        self.native.zero("get_" + kind + "_state", identity, C.byref(state))
-        return {field: getattr(state, field) for field, _ in state._fields_}
+        state = (self.window_for(identity).state() if kind == "window"
+            else WebView(identity).state())
+        return {"kind": state.kind, "state": state.state,
+            "parent_window_id": state.parent_window_id,
+            "default_webview_id": state.default_webview_id, "error_code": state.error_code}
 
     def snapshot(self):
         current = getattr(self.context, "window_id", self.main_window)
@@ -676,10 +765,13 @@ class Playground:
         for identity, record in list(self.windows.items()):
             if not inspect_all and identity != current:
                 continue
+            window = self.window_objects.get(identity)
+            if window is None or window.id is None:
+                continue
             state = self.state(identity, "window")
             if state["state"] == 7:
                 continue
-            children = [view.id for view in Window(self.native, identity).webviews]
+            children = [view.id for view in window.webviews]
             windows.append({**record, "state": state["state"], "webviewIds": children})
         panes = []
         for identity, pane in list(self.panes.items()):
@@ -702,24 +794,16 @@ class Playground:
         settings_payload = {"background_color": self.window_background_for_theme(parent_theme), **(payload.get("settings") or {})}
         settings = self.settings(settings_payload, dedicated=bool(payload.get("isolatedProfile")))
         url = self.entry + "/pane.html?pane=" + str(self.next_profile) + "&theme=" + parent_theme.lower()
-        bounds = Bounds("0", "0", "1px", "1px")
-        if payload.get("detached"):
-            identity = self.native.accepted("create_webview", encode(url), C.byref(settings))
-            self.subscribe_view(identity)
-            try:
-                self.native.request("add_webview_to_window", window_id, identity, C.byref(bounds))
-            except Exception:
-                WebView(self.native, identity).destroy().wait()
-                raise
-        else:
-            view = Window(self.native, window_id).add_webview(url, bounds, settings)
-            identity = view.id
-            self.subscribe_view(identity)
+        # jadeui 只有 add_webview 一步创建；原来的「先建视图再挂载」两步流程等价于这里的调用。
+        view = self.window_for(window_id).add_webview(url,
+            bounds={"x": "0", "y": "0", "width": "1px", "height": "1px"}, settings=settings)
+        identity = view.id
+        self.subscribe_view(identity)
         self.panes[identity] = {"label": "WebView " + str(identity), "windowId": window_id, "visible": True,
             "profile": settings.profile_name.decode("utf-8") if settings.profile_name else "Default",
             "bounds": ["0", "0", "1px", "1px"]}
         try:
-            self.native.wait_ready("webview", identity)
+            view.wait_ready()
         except Exception:
             self.panes.pop(identity, None)
             self.trusted.discard(identity)
@@ -733,7 +817,7 @@ class Playground:
             return []
         cells = layout_bounds(payload["mode"], len(panes), payload["rect"], payload.get("ratio", .5))
         for identity, cell in zip(panes, cells):
-            WebView(self.native, identity).set_bounds(Bounds(*cell)).wait()
+            WebView(identity).set_bounds(cell).wait()
             self.panes[identity]["bounds"] = cell
         return cells
 
@@ -768,7 +852,10 @@ class Playground:
         return height, colors
 
     def apply_titlebar_style(self, identity, height, colors):
-        Window(self.native, identity).set_titlebar_style(height, **colors)
+        # jadeui 的公共入口只透传高度、前景色与悬浮背景色；
+        # 标题栏底色、按钮底色、按钮悬浮前景色没有对应参数。
+        self.window_for(identity).set_titlebar_overlay(height,
+            colors["foreground_color"], colors["button_hover_background_color"])
         self.windows[identity].update(titlebarHeight=height, titlebarColors=colors)
 
     def spawn(self, payload):
@@ -870,8 +957,8 @@ class Playground:
             encoded_logo = launch.get("splashLogoData")
             logo_data = decode_splash_logo(encoded_logo) if show_logo and encoded_logo is not None else None
             light = self.resolve_theme_name(theme) == "Light"
-            splash = SplashOptions(
-                logo_path=LOGO if show_logo and logo_data is None else None,
+            splash = JadeSplashOptions(
+                logo_path=utf8(LOGO) if show_logo and logo_data is None else None,
                 logo_data=logo_data,
                 background_color=splash_color(
                     launch.get("splashBackground"), 0xFFF5F7F6 if light else 0xFF172622),
@@ -883,9 +970,6 @@ class Playground:
         corner = launch.get("cornerRadius", "default") if kind == "corners" else "default"
         if corner not in corner_presets:
             raise ValueError("无效的窗口圆角挡位")
-        features = WindowFeatures(content_protection=protected,
-            auto_save_state=flag("autoSaveState", False), splash=splash,
-            corner_radius=corner_presets.index(corner))
 
         material = self.validate_material(launch.get(
             "material", "mica" if kind == "overlay" and self.keep_active_backdrop else "default"))
@@ -893,27 +977,40 @@ class Playground:
         # 不会回填窗口底色。窗口与 WebView 必须从创建起就是透明底，否则会盖住材质。
         transparent_view = kind == "theme" or material != "default"
         window_background = "#00000000" if transparent_view else self.window_background_for_theme(theme)
-        options = WindowOptions(title=title, width=width, height=height, x=x, y=y,
+        # jadeui 的 Window 创建入口不透传 background_material / titlebar_* 开关，
+        # 材质在创建后立即用 set_backdrop 应用，导航按钮开关用 set_titlebar_components。
+        window = Window(title=title, width=width, height=height, x=x, y=y,
             # 最小尺寸不能大过自己：否则选了 600 宽也会被系统顶回去。
             min_width=min(1000 if kind == "layout" else 800, width),
             min_height=min(600, height),
-            resizable=int(resizable), maximized=int(maximized),
-            always_on_top=int(topmost),
-            hide_window=int(titlebar_style is not None),
-            noframe=int(frameless), title_bar_style=style,
-            background_material=material, transparent=int(transparent_view),
+            resizable=resizable, maximized=maximized,
+            always_on_top=topmost,
+            hide_window=titlebar_style is not None,
+            frame_style=frame_style_for(style, frameless),
+            transparent=transparent_view,
             background_color=window_background,
-            theme=theme)
-        if kind == "empty":
-            identity = self.native.accepted("create_window", 0, C.byref(options), C.byref(features))
-        else:
+            backdrop=material if material != "default" else None,
+            theme=theme,
+            content_protection=protected,
+            auto_save_state=flag("autoSaveState", False),
+            splash=splash,
+            corner_radius=corner_presets.index(corner),
+            maximizable=not protected, minimizable=not protected,
+            with_webview=False)
+        window.show()
+        identity = window.id
+        self.window_objects[identity] = window
+        view_id = 0
+        if kind != "empty":
             settings = self.settings({"background_color": window_background},
                 dedicated=kind in ("theme", "resources", "permissions", "profiles") or not follow_main_theme)
             # 带材质的窗口从创建起就是透明的，页面这一帧就要知道别铺不透明底色。
             url = self.entry + "/index.html?example=" + kind + "&theme=" + theme.lower()
             if transparent_view:
                 url += "&surface=material"
-            identity = self.native.create_window(url, options=options, settings=settings, features=features).id
+            view = window.add_webview(url, settings=settings)
+            window.set_default_webview(view)
+            view_id = view.id
         self.subscribe_window(identity, kind)
         self.open_started[identity] = started
         self.windows[identity].update({"material": material, "frameless": frameless,
@@ -926,19 +1023,18 @@ class Playground:
             "followMainTheme": follow_main_theme,
             "customOverlayStyle": False,
             "splashDuration": splash.minimum_ms if splash is not None else None})
-        view = self.native.lib.get_default_webview(identity)
-        if view:
-            self.subscribe_view(view)
-            self.controllers[identity] = view
+        if view_id:
+            self.subscribe_view(view_id)
+            self.controllers[identity] = view_id
         if titlebar_style is not None:
             # 建窗、调整样式、显示依次提交，避免出现默认配色的一帧。
             self.apply_titlebar_style(identity, *titlebar_style)
-            self.native.accepted("set_window_focus", identity)
+            window.focus()
         elif kind == "overlay" and self.is_windows:
-            fg, btn_bg, hover_bg = self.overlay_colors_for_theme(theme)
-            self.native.accepted("set_titlebar_style", identity, 40, None, fg, btn_bg, hover_bg, None)
+            fg, _button_bg, hover_bg = self.overlay_colors_for_theme(theme)
+            window.set_titlebar_overlay(40, fg.decode("utf-8"), hover_bg.decode("utf-8"))
         if kind == "corners" and not frameless and launch.get("borderColor") is not None:
-            self.native.wait_ready("window", identity)
+            window.wait_ready()
             self.set_border_color(identity, launch["borderColor"])
         self.trace("window-submitted", started, windowId=identity, kind=kind)
         return self.snapshot()
@@ -947,22 +1043,21 @@ class Playground:
         if color is not None and (not isinstance(color, str) or
                 (color != "" and not re.fullmatch(r"#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?", color))):
             raise ValueError("Invalid border color")
-        self.native.accepted("set_window_border_color", identity, encode(color) if color is not None else None)
+        self.window_for(identity).set_border_color(color or "")
         self.windows[identity]["borderColor"] = color or None
 
     def dispatch(self, source, payload):
         action = payload.get("action", "hello")
         self.authorize(source, action)
-        n = self.native
         self.context.source_id = source
-        self.context.window_id = n.lib.get_webview_parent_window_id(source)
+        self.context.window_id = WebView(source).parent_window_id
         if action == "hello":
-            return {"sourceId": source, "windowId": n.lib.get_webview_parent_window_id(source),
-                "version": n.text("jadeview_version"), "engine": n.text("get_webview_version"),
+            return {"sourceId": source, "windowId": self.context.window_id,
+                "version": System.jadeview_version() or "", "engine": System.webview_version() or "",
                 "platform": platform.system(), "win11": self.is_win11,
                 "keepActiveBackdrop": self.keep_active_backdrop,
-                "windowBorderColor": platform.system() == "Windows" and hasattr(n.lib, "set_window_border_color"),
-                "pointerBits": C.sizeof(C.c_void_p) * 8, "snapshot": self.snapshot(),
+                "windowBorderColor": self.is_windows,
+                "pointerBits": calcsize("P") * 8, "snapshot": self.snapshot(),
                 "host": {
                     "language": "python",
                     "name": f"Python {platform.python_version()}",
@@ -986,7 +1081,7 @@ class Playground:
             if self.windows[self.main_window]["material"] != "default":
                 return True
             # JadeView updates the window and its child WebView backgrounds together.
-            n.accepted("set_window_background_color", self.main_window, encode(color + "ff"))
+            self.window_for(self.main_window).set_background_color(color + "ff")
             return True
         if action == "example.open":
             return self.spawn({"kind": payload["example"], "launch": payload.get("options") or {}})
@@ -1005,97 +1100,98 @@ class Playground:
             if not isinstance(values, list) or len(values) != 4 or any(
                 not isinstance(value, str) or len(value) > 160 for value in values):
                 raise ValueError("Use four bounds expressions")
-            WebView(n, identity).set_bounds(Bounds(*values)).wait()
+            WebView(identity).set_bounds(values).wait()
             self.panes[identity]["bounds"] = values
             return self.snapshot()
         if action == "panes.visible":
             own = self.owned_window(None)
             for identity, pane in self.panes.items():
                 if pane["windowId"] == own:
-                    n.request("set_webview_visible", identity, int(payload["visible"] and pane["visible"]))
+                    WebView(identity).set_visible(bool(payload["visible"] and pane["visible"]))
             return True
         if action == "pane.action":
             identity = self.owned_view(payload["id"])
+            view = WebView(identity)
             operation = payload["operation"]
             if operation == "destroy":
-                WebView(n, identity).destroy().wait()
+                view.destroy().wait()
                 self.panes.pop(identity, None)
                 self.trusted.discard(identity)
             elif operation == "visible":
                 visible = not self.panes[identity]["visible"]
-                n.request("set_webview_visible", identity, int(visible))
+                view.set_visible(visible)
                 self.panes[identity]["visible"] = visible
             elif operation == "focus":
-                n.request("focus_webview", identity)
+                view.focus()
             elif operation == "recreate":
-                settings = self.settings()
-                n.request("recreate_webview", identity, encode(self.entry + "/pane.html?recreated=1"), C.byref(settings))
+                view.recreate(self.entry + "/pane.html?recreated=1", self.settings()).wait()
             elif operation == "devtools":
-                n.accepted("open_devtools", identity)
+                view.open_devtools()
             elif operation in ("reload", "back", "forward"):
-                name = {"reload": "reload_webview", "back": "webview_go_back", "forward": "webview_go_forward"}[operation]
-                n.request(name, identity) if operation == "reload" else n.accepted(name, identity)
+                {"reload": view.reload, "back": view.go_back,
+                 "forward": view.go_forward}[operation]()
             elif operation == "navigate":
                 target = str(payload["url"])
                 if urlsplit(target).scheme.lower() not in ("https", "http", "jade"):
                     raise ValueError("Use an HTTPS, HTTP or jade URL")
-                WebView(n, identity).navigate(target).wait()
+                view.navigate(target).wait()
             elif operation == "zoom":
                 zoom = float(payload["zoom"])
                 if not .25 <= zoom <= 5:
                     raise ValueError("Zoom must be between 0.25 and 5")
-                n.accepted("set_webview_zoom", identity, zoom)
+                view.set_zoom(zoom)
             elif operation == "script":
-                return WebView(n, identity).evaluate(str(payload["script"])).wait()
+                return view.evaluate(str(payload["script"])).wait()
             else:
                 raise ValueError("Unknown WebView operation")
             return self.snapshot()
         if action == "window.attach":
             identity = self.owned_window(payload["id"])
-            if self.native.lib.get_default_webview(identity):
+            window = self.window_for(identity)
+            if window.default_webview:
                 raise ValueError("This window already has a WebView")
             parent_theme = self.windows.get(identity, {}).get("theme", self.theme)
             settings = self.settings({"background_color": self.window_background_for_theme(parent_theme)})
-            view = n.accepted("create_webview", encode(self.entry + "/pane.html?window=attached&theme=" + parent_theme.lower()), C.byref(settings))
-            self.subscribe_view(view)
-            try:
-                n.request("add_webview_to_window", identity, view, C.byref(Bounds()))
-            except Exception:
-                WebView(n, view).destroy().wait()
-                raise
-            n.zero("set_default_webview", identity, view)
+            view = window.add_webview(self.entry + "/pane.html?window=attached&theme=" + parent_theme.lower(),
+                settings=settings)
+            self.subscribe_view(view.id)
+            window.set_default_webview(view)
+            if window.default_webview is None:
+                view.destroy().wait()
+                raise RuntimeError("Failed to set the default WebView")
             return self.snapshot()
         if action == "window.components":
             flags = [payload[name] for name in ("back", "refresh", "icon", "minimize", "maximize")]
             if any(type(flag) is not bool for flag in flags):
                 raise ValueError("Component flags must be booleans")
             identity = self.owned_window(payload.get("id"))
-            Window(n, identity).set_titlebar_components(*flags)
+            self.window_for(identity).set_titlebar_components(*flags)
             self.windows[identity]["components"] = dict(zip(
                 ("back", "refresh", "icon", "minimize", "maximize"), flags))
             return True
         if action == "window.style":
             identity = self.owned_window(payload.get("id"))
+            window = self.window_for(identity)
             operation = payload["operation"]
             if operation == "theme":
                 value = payload["value"]
                 if value not in ("System", "Dark", "Light"):
                     raise ValueError("Unknown theme")
                 if identity == self.main_window:
-                    n.accepted("set_window_theme", identity, encode(value))
+                    window.set_theme(value)
                     self.windows[identity]["theme"] = value
                     self.theme = value
                     self.notify_window_theme(identity, value)
                     for wid, record in list(self.windows.items()):
                         if wid != self.main_window and record.get("followMainTheme", True):
                             self.apply_window_theme(wid, value)
-                    if n.lib.yaml_set(b"playground.yaml", b"appearance.theme", encode(json.dumps(value))) != 1:
+                    if not Storage.set("playground.yaml", "appearance.theme", json.dumps(value)):
                         raise RuntimeError("窗口主题已切换，保存失败")
                 else:
                     self.apply_window_theme(identity, value, follow_main=False)
             elif operation == "material":
                 value = self.validate_material(payload["value"])
-                n.accepted("set_window_backdrop", identity, encode(value))
+                window.set_backdrop(value)
                 self.windows[identity]["material"] = value
             elif operation == "border-color":
                 self.set_border_color(identity, payload.get("value"))
@@ -1110,48 +1206,49 @@ class Playground:
                     if enabled:
                         self.set_example_menu(identity, record.get("menuChecked", True))
                     else:
-                        Window(n, identity).set_menu(None)
+                        Menu.set_window_menu(identity, [])
                         record["customMenubar"] = False
                     record["menuBarVisible"] = enabled
             elif operation == "titlebar-style":
                 self.apply_titlebar_style(identity, *self.validate_titlebar_style(payload))
             elif operation == "overlay":
-                # 参数顺序：height, background, foreground, button_background,
-                # button_hover_background, button_hover_foreground。
-                # button_background 对 BarOverlay 同样生效，之前误传 None；空串表示恢复默认。
-                n.accepted("set_titlebar_style", identity, int(payload["height"]), None,
-                    encode(payload["color"]), encode(payload.get("button_bg", "")),
-                    encode(payload["hover"]), None)
+                # jadeui 只接受 height / foreground / hover-background；
+                # button_bg 与 button_hover_foreground 没有对应参数。
+                window.set_titlebar_overlay(int(payload["height"]), payload["color"],
+                    payload["hover"])
                 self.windows[identity]["customOverlayStyle"] = True
             elif operation == "frame":
-                Window(n, identity).set_frame(payload["style"])
+                window.set_frame_style(payload["style"])
                 self.windows[identity]["style"] = payload["style"]
             elif operation == "size":
                 width, height = int(payload["width"]), int(payload["height"])
                 if not 320 <= width <= 7680 or not 240 <= height <= 4320:
                     raise ValueError("Window size is out of range")
-                n.accepted("set_window_size", identity, width, height)
+                window.set_size(width, height)
             elif operation in ("topmost", "resizable", "protected", "fullscreen"):
-                name = {"topmost": "set_window_always_on_top", "resizable": "set_window_resizable",
-                    "protected": "set_content_protection", "fullscreen": "set_window_fullscreen"}[operation]
-                n.accepted(name, identity, int(bool(payload["value"])))
+                {"topmost": window.set_always_on_top, "resizable": window.set_resizable,
+                 "protected": window.set_content_protection,
+                 "fullscreen": window.set_fullscreen}[operation](bool(payload["value"]))
                 self.windows[identity][operation] = bool(payload["value"])
             else:
                 raise ValueError("Unknown window operation")
             return True
         if action in ("window.close", "child.action"):
-            identity = n.lib.get_webview_parent_window_id(source) if action == "child.action" else self.owned_window(payload["id"])
+            identity = WebView(source).parent_window_id if action == "child.action" else self.owned_window(payload["id"])
             operation = payload.get("operation", "close")
             if action == "child.action" and operation == "back":
-                return n.accepted("webview_go_back", source)
-            names = {"close": "close_window", "minimize": "minimize_window", "maximize": "toggle_maximize_window"}
+                return WebView(source).go_back()
+            names = {"close": "close", "minimize": "minimize", "maximize": "maximize"}
             if operation not in names or (action == "child.action" and identity == self.main_window):
                 raise ValueError("Invalid child window operation")
-            return n.accepted(names[operation], identity)
+            getattr(self.window_for(identity), names[operation])()
+            return 1
         if action == "window.focus":
             identity = self.owned_window(payload["id"])
-            n.accepted("set_window_visible", identity, 1)
-            return n.accepted("set_window_focus", identity)
+            window = self.window_for(identity)
+            window.set_visible(True)
+            window.focus()
+            return 1
         if action == "echo":
             value = payload.get("value", "")
             if len(json.dumps(value).encode("utf-8")) > 8 * 1024 * 1024:
@@ -1164,29 +1261,30 @@ class Playground:
             for identity in targets:
                 if identity not in self.trusted:
                     raise ValueError("Unknown message target")
-                n.accepted("send_ipc_message", identity, b"playground.message", encode(message))
+                self.ipc.send_to_view(identity, "playground.message", message)
             return {"targets": targets}
         if action == "resource.open":
             path = Path(payload["path"]).expanduser().resolve(strict=True)
             if not path.is_file():
                 raise ValueError("Choose a file")
-            view = WebView(n, source)
-            resource = view.resource(str(path), ttl_seconds=0xffffffff)
-            url = resource.url
+            # 3.x 的 register_resource 第二个参数是 WebView ID；永不过期沿用 0xffffffff 语义。
+            url = System.register_resource(str(path), window_id=source, ttl_seconds=-1)
+            if not url:
+                raise RuntimeError("resource registration rejected")
             if self.dev_origin and self.is_windows and url.startswith("/"):
                 # WebView2 将 JADE://<签名>.v 映射到此 HTTPS origin。Vite 只负责页面。
                 url = f"https://jade.{APP_SIGNATURE}.v{url}"
-            self.resources[url] = resource
-            capabilities = view.resource_capabilities
+            self.resources[url] = source
             return {"url": url, "name": path.name, "bytes": path.stat().st_size,
-                "delivery": resource.delivery_info, "capabilities":
-                {key: getattr(capabilities, key) for key, _ in capabilities._fields_}}
+                "delivery": System.get_resource_delivery_info(url, source),
+                "capabilities": System.get_resource_capabilities(source)}
         if action == "resource.close":
-            resource = self.resources[payload["url"]]
-            if resource.webview_id != source:
+            url = payload["url"]
+            if self.resources.get(url) != source:
                 raise PermissionError("This resource belongs to another example")
-            resource.close()
-            del self.resources[payload["url"]]
+            if not System.unregister_resource(url):
+                raise RuntimeError("resource unregister rejected")
+            del self.resources[url]
             return True
         if action == "media.report":
             self.record({"name": "media", "webviewId": source, "data": payload.get("value")})
@@ -1219,25 +1317,31 @@ class Playground:
             self.windows[identity]["customContextMenu"] = payload["mode"] != "default"
             return True
         if action == "clipboard.read":
-            return n.text("clipboard_read_text")
+            text = Clipboard.read_text()
+            if text is None:
+                raise RuntimeError("clipboard_read_text failed")
+            return text
         if action == "clipboard.write":
-            return n.accepted("clipboard_write_text", encode(str(payload["text"])))
+            if not Clipboard.write_text(str(payload["text"])):
+                raise RuntimeError("clipboard_write_text failed")
+            return 1
         if action == "notification":
-            params = Notification(encode(APP_TITLE), encode(payload.get("text", "来自 Python 宿主的系统通知")),
-                None, -1, None, None, None, None)
-            return n.accepted("show_notification", C.byref(params))
+            if not Notification.show(APP_TITLE,
+                    str(payload.get("text", "来自 Python 宿主的系统通知"))):
+                raise RuntimeError("show_notification rejected")
+            return 1
         if action == "tray":
-            if payload["enabled"] and not self.tray:
-                self.tray = n.accepted("tray_create")
-                n.accepted("tray_set_tooltip", self.tray, encode(APP_TITLE))
+            if payload["enabled"] and not (self.tray and self.tray.id):
+                self.tray = Tray()
+                self.tray.set_tooltip(APP_TITLE)
             elif not payload["enabled"] and self.tray:
-                n.accepted("tray_destroy", self.tray)
-                self.tray = 0
-            return bool(self.tray)
+                self.tray.destroy()
+                self.tray = None
+            return bool(self.tray and self.tray.id)
         if action == "system":
-            return {"displays": json.loads(n.text("get_displays_info")), "locale": n.text("getLocale"),
-                "paths": {name: n.text("getPath", encode(name)) for name in ("app", "userData", "temp")},
-                "mount": self.mount_capabilities()}
+            return {"displays": System.displays(), "locale": System.locale() or "",
+                "paths": {name: System.get_path(name) or "" for name in ("app", "userData", "temp")},
+                "mount": Japk.mount_capabilities()}
         if action == "external.open":
             url = str(payload.get("url", "")).strip()
             parsed = urlsplit(url)
@@ -1245,73 +1349,60 @@ class Playground:
                 raise ValueError("Only HTTP/HTTPS URLs can be opened externally")
             return bool(webbrowser.open(url))
         if action == "nav.state":
+            view = WebView(source)
             return {
-                "canGoBack": bool(n.lib.webview_can_go_back(source)),
-                "canGoForward": bool(n.lib.webview_can_go_forward(source)),
+                "canGoBack": view.can_go_back(),
+                "canGoForward": view.can_go_forward(),
             }
         if action == "nav.go":
             direction = payload.get("direction")
             if direction == "back":
-                return bool(n.accepted("webview_go_back", source))
+                return bool(WebView(source).go_back())
             if direction == "forward":
-                return bool(n.accepted("webview_go_forward", source))
+                return bool(WebView(source).go_forward())
             raise ValueError("Unknown navigation direction")
         if action == "storage.save":
-            result = n.lib.yaml_set(b"playground.yaml", b"example.value", encode(json.dumps(payload["value"], ensure_ascii=False)))
-            if result != 1:
-                raise RuntimeError("YAML write failed: " + str(result))
+            # 与旧的 yaml_set 调用保持一致：先序列化成 JSON 文本再交给运行库解析。
+            if not Storage.set("playground.yaml", "example.value",
+                    json.dumps(payload["value"], ensure_ascii=False)):
+                raise RuntimeError("YAML write failed")
             return True
         if action == "storage.read":
-            size = n.lib.yaml_get(b"playground.yaml", b"example.value", None, 0)
-            if size == 0:
-                return None
-            if size < 2:
-                raise RuntimeError("YAML read failed: " + str(size))
-            buffer = C.create_string_buffer(size)
-            if n.lib.yaml_get(b"playground.yaml", b"example.value", buffer, size) != 1:
-                raise RuntimeError("YAML value changed while reading")
-            return json.loads(buffer.value)
+            return Storage.get("playground.yaml", "example.value")
         raise ValueError("Unknown action: " + str(action))
 
-    def mount_capabilities(self):
-        value = MountCapabilities()
-        self.native.zero("get_japk_mount_capabilities", C.byref(value))
-        return {name: getattr(value, name) for name, _ in value._fields_}
-
     def bind_quick_reopen(self, reopen):
-        # The runtime checks only whether this window-closing reply is non-null.
-        veto = C.create_string_buffer(b"parked")
-
-        @IPC_CALLBACK
-        def on_close(window, raw):
-            if window != self.main_window or not window or self.stopped.is_set():
+        # jadeui 的 window-closing 回调返回 True/1 即阻止关闭；
+        # 但 3.x 的事件参数不再包含 {"source": "system"}，无法区分系统关机。
+        @self.window_for(self.main_window).on_closing
+        def on_close():
+            if self.stopped.is_set():
                 return None
             try:
-                if json.loads(raw or b"{}").get("source") != "system" or len(self.windows) != 1:
+                if len(self.windows) != 1:
                     return None
                 if not reopen.park():
                     return None
-                self.native.accepted("set_window_visible", window, 0)
+                self.main_window_object.set_visible(False)
                 self.stopped.set()
-                return C.addressof(veto)
+                return True
             except Exception:
                 reopen.close()
                 return None
 
-        self.native.accepted("jade_on", b"window-closing", on_close)
-        self.native.callbacks.append(on_close)
-
     def close(self):
         # Finish accepted jobs before asking the runtime to drain callbacks.
         self.commands.shutdown(wait=True, cancel_futures=True)
-        for resource in list(self.resources.values()):
+        for url in list(self.resources):
             try:
-                resource.close()
+                System.unregister_resource(url)
             except Exception as error:
                 print("Resource cleanup:", error, flush=True)
         if self.initialized:
-            while self.native.lib.jadeview_exit_wait(1000) != 1:
-                print("Waiting for native handles and callbacks to drain…", flush=True)
+            try:
+                self.app.quit()
+            except Exception as error:
+                print("Application cleanup:", error, flush=True)
 
 def fail_startup(parser: argparse.ArgumentParser, message: str):
     if os.name == "nt" and sys.stderr is None:
@@ -1366,8 +1457,9 @@ def main():
                         if reopen is None or not reopen.wait():
                             break
                         app.stopped.clear()
-                        app.native.accepted("set_window_visible", app.main_window, 1)
-                        app.native.accepted("set_window_focus", app.main_window)
+                        if app.main_window_object is not None:
+                            app.main_window_object.set_visible(True)
+                            app.main_window_object.focus()
                         reopen.confirm()
                         reopen.close()
                     if process is not None and process.poll() is not None:
@@ -1378,9 +1470,9 @@ def main():
                 app.close()
     except KeyboardInterrupt:
         pass
-    except (OSError, RuntimeError, ValueError) as error:
+    except (OSError, RuntimeError, ValueError, JadeUIError) as error:
         if getattr(error, "winerror", None) == 193:
-            bits = C.sizeof(C.c_void_p) * 8
+            bits = calcsize("P") * 8
             fail_startup(parser, f"当前可执行程序是 {bits} 位，请使用与当前 JadeView.dll 相同位数的编译产物。")
         fail_startup(parser, str(error))
     return 0

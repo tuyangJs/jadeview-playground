@@ -14,7 +14,7 @@ npm ci
 
 ## 2. 启动 Python 参考宿主调试
 
-在仓库根目录运行：
+先按 [Python 宿主说明](hosts/python/README.md) 准备 Jadeui 3.3 SDK，再在仓库根目录运行：
 
 ```sh
 python hosts/python/run.py --dev
