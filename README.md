@@ -24,7 +24,18 @@ python run.py --dev
 
 Playground 会启动 Vite 并打开原生窗口，直接加载 `http://127.0.0.1:5173`。修改前端代码后会热更新，关闭主窗口会一并退出 Vite。
 
-## 3. 多语言宿主放置与 PR 规范
+## 3. 启动 Rust 参考宿主
+
+在仓库根目录构建前端并启动 Rust 版。
+
+```sh
+npm run build
+cargo run --locked --manifest-path hosts/rust/Cargo.toml
+```
+
+Rust 宿主构建时自动下载 Windows 静态库并链接进可执行文件。SDK 的快速开始、固定修订号和离线构建参数见 [JadeView Rust SDK](sdk/rust/README.md)。
+
+## 4. 多语言宿主放置与 PR 规范
 
 本仓库采用**跨语言共享前端（`web/`）+ 按语言分目录宿主（`hosts/<lang>/`）**结构，欢迎 Go、Rust、C#、C++ 等宿主通过 PR 直接加入本仓库：
 

@@ -1,0 +1,11 @@
+[package]
+name = "jadeview-rust-playground"
+version = "0.2.0"
+edition = "2024"
+rust-version = "1.85"
+publish = false
+
+[dependencies]
+jadeview = { path = "../../sdk/rust" }
+serde_json = "1"
+tempfile = "3"

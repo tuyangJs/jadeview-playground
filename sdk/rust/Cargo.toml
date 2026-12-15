@@ -1,0 +1,35 @@
+[package]
+name = "jadeview"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "Rust desktop SDK for the JadeView 3.3 static library"
+license = "MIT"
+readme = "README.md"
+links = "jadeview"
+
+[dependencies]
+dirs = "6"
+serde_json = "1"
+thiserror = "2"
+url = "2"
+
+[build-dependencies]
+cc = "1"
+dirs = "6"
+fs2 = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tempfile = "3"
+ureq = { version = "2.12", features = ["json"] }
+zip = { version = "2.4", default-features = false, features = ["deflate"] }
+
+[dev-dependencies]
+dirs = "6"
+fs2 = "0.4"
+serde = { version = "1", features = ["derive"] }
+sha2 = "0.10"
+tempfile = "3"
+ureq = { version = "2.12", features = ["json"] }
+zip = { version = "2.4", default-features = false, features = ["deflate"] }

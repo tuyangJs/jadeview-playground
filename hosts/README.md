@@ -45,7 +45,7 @@ jadeview-next-playground/
 3. 支持共享 CLI 参数约定，便于统一脚本和开发者使用：
    - 默认加载仓库根目录 `web/dist`；支持 `--frontend <path>` 覆写前端目录或 `.asar/.japk`。
    - 支持 `--dev`（连接 `http://127.0.0.1:5173` 或拉起根目录 Vite）及 `--dev <url>`。
-   - 默认加载仓库根目录 `runtime/JadeView.dll`（Windows）或 `runtime/libJadeView.so`（Linux）。
+   - Python 等手动管理库文件的宿主默认使用根目录的运行库。Rust 宿主在 Cargo 构建时自动下载并链接 Windows 静态库。
    - 使用共享资源 `assets/playground.png` 作为默认托盘/启动画面/右键菜单示例图片。
 4. 在 `web/src/hosts/languages/<lang>.ts` 新增该语言的前端代码片段与扩展模块（前端通过 `import.meta.glob` 自动发现，无需改动任何共享路由或注册表文件）。
 5. 本地运行校验通过后再提交 PR：
